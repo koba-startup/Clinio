@@ -9,12 +9,16 @@ class AddAppointmentModal extends StatefulWidget {
   final String dentistId;
   final Function(AppointmentEntity) onSave;
   final PatientEntity? preselectedPatient;
+  final DateTime? initialDateTime;
+  final List<AppointmentEntity> existingAppointments;
 
   const AddAppointmentModal({
     super.key,
     required this.dentistId,
     required this.onSave,
     this.preselectedPatient,
+    this.initialDateTime,
+    this.existingAppointments = const [],
   });
 
   @override
@@ -23,8 +27,12 @@ class AddAppointmentModal extends StatefulWidget {
 
 class _AddAppointmentModalState extends State<AddAppointmentModal> {
   PatientEntity? _selectedPatient;
-  DateTime _selectedDate = DateTime.now();
-  TimeOfDay _selectedTime = TimeOfDay.now();
+  late DateTime _selectedDate;
+  late TimeOfDay _selectedTime;
+  int _durationMinutes = 60;
+  String? _selectedTreatment;
+
+  static const List<int> _durations = [30, 45, 60, 90, 120];
   final List<String> _treatments = [
     'Limpieza dental',
     'Revisión general',
@@ -36,20 +44,53 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
     'Radiografía',
     'Otro',
   ];
-  String? _selectedTreatment;
 
   @override
   void initState() {
     super.initState();
-    // Si viene de reagendar, prellenar el paciente
-    if (widget.preselectedPatient != null) {
-      _selectedPatient = widget.preselectedPatient;
+    final initial = widget.initialDateTime ?? DateTime.now();
+    _selectedDate = DateTime(initial.year, initial.month, initial.day);
+    _selectedTime = TimeOfDay(hour: initial.hour, minute: initial.minute);
+    _selectedPatient = widget.preselectedPatient;
+  }
+
+  DateTime get _start => DateTime(
+    _selectedDate.year,
+    _selectedDate.month,
+    _selectedDate.day,
+    _selectedTime.hour,
+    _selectedTime.minute,
+  );
+
+  String _two(int n) => n.toString().padLeft(2, '0');
+
+  String _durationLabel(int m) {
+    if (m < 60) return '$m min';
+    final h = m ~/ 60;
+    final r = m % 60;
+    return r == 0 ? '$h h' : '$h h $r min';
+  }
+
+  AppointmentEntity? get _collision {
+    final start = _start;
+    final end = start.add(Duration(minutes: _durationMinutes));
+    for (final a in widget.existingAppointments) {
+      if (a.status == AppointmentStatus.cancelled) continue;
+      final aEnd = a.dateTime.add(Duration(minutes: a.durationMinutes));
+      if (start.isBefore(aEnd) && end.isAfter(a.dateTime)) return a;
     }
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    final today = DateTime.now();
+    final end = _start.add(Duration(minutes: _durationMinutes));
+    final collision = _collision;
+    final canSave =
+        _selectedPatient != null && _selectedTreatment != null && collision == null;
+
+    return SingleChildScrollView(
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
         left: 20,
@@ -67,7 +108,7 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
           ),
           const SizedBox(height: 20),
 
-          // 1. Selector de Paciente (Usando el estado de PatientBloc)
+          // Paciente
           BlocBuilder<PatientBloc, PatientState>(
             builder: (context, state) {
               if (state is PatientLoaded) {
@@ -75,10 +116,13 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
                   decoration: const InputDecoration(
                     labelText: 'Seleccionar Paciente',
                   ),
+                  initialValue: state.patients
+                      .where((p) => p.id == _selectedPatient?.id)
+                      .firstOrNull,
                   items: state.patients
                       .map(
                         (p) => DropdownMenuItem(value: p, child: Text(p.name)),
-                      )
+                  )
                       .toList(),
                   onChanged: (val) => setState(() => _selectedPatient = val),
                 );
@@ -88,7 +132,7 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
           ),
           const SizedBox(height: 15),
 
-          // 2. Selector de Fecha y Hora
+          // Fecha y hora
           Row(
             children: [
               Expanded(
@@ -101,8 +145,8 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
                     final date = await showDatePicker(
                       context: context,
                       initialDate: _selectedDate,
-                      firstDate: DateTime.now(),
-                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                      firstDate: DateTime(today.year, today.month, today.day),
+                      lastDate: today.add(const Duration(days: 365)),
                     );
                     if (date != null) setState(() => _selectedDate = date);
                   },
@@ -124,7 +168,46 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
               ),
             ],
           ),
+          const SizedBox(height: 14),
 
+          // Duración
+          const Text(
+            'Duración',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            children: _durations
+                .map(
+                  (m) => ChoiceChip(
+                label: Text(_durationLabel(m)),
+                selected: _durationMinutes == m,
+                onSelected: (_) => setState(() => _durationMinutes = m),
+              ),
+            )
+                .toList(),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Termina a las ${_two(end.hour)}:${_two(end.minute)}',
+            style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+          ),
+          if (collision != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Choca con ${collision.patientName} '
+                  '(${_two(collision.dateTime.hour)}:${_two(collision.dateTime.minute)})',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Colors.red,
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+
+          // Tratamiento
           DropdownButtonFormField<String>(
             decoration: const InputDecoration(labelText: 'Tratamiento'),
             items: _treatments
@@ -136,28 +219,21 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
 
           ElevatedButton(
             style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(15)),
-            onPressed: _selectedPatient == null
+            onPressed: !canSave
                 ? null
                 : () {
-                    final finalDateTime = DateTime(
-                      _selectedDate.year,
-                      _selectedDate.month,
-                      _selectedDate.day,
-                      _selectedTime.hour,
-                      _selectedTime.minute,
-                    );
-
-                    widget.onSave(
-                      AppointmentEntity(
-                        id: '',
-                        patientId: _selectedPatient!.id,
-                        patientName: _selectedPatient!.name,
-                        dateTime: finalDateTime,
-                        treatment: _selectedTreatment ?? '',
-                      ),
-                    );
-                    Navigator.pop(context);
-                  },
+              widget.onSave(
+                AppointmentEntity(
+                  id: '',
+                  patientId: _selectedPatient!.id,
+                  patientName: _selectedPatient!.name,
+                  dateTime: _start,
+                  durationMinutes: _durationMinutes,
+                  treatment: _selectedTreatment!,
+                ),
+              );
+              Navigator.pop(context);
+            },
             child: const Text('Confirmar Cita'),
           ),
           const SizedBox(height: 20),

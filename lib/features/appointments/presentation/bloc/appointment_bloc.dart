@@ -18,6 +18,7 @@ class AppointmentBloc extends Bloc<AppointmentEvent, AppointmentState> {
   final AddAppointmentUseCase addAppointmentUseCase;
   final UpdateAppointmentUseCase updateAppointmentUseCase;
   final DeleteAppointmentUseCase deleteAppointmentUseCase;
+  List<AppointmentEntity> _lastAppointments = const [];
 
   StreamSubscription? _appointmentsSubscription;
 
@@ -42,18 +43,25 @@ class AppointmentBloc extends Bloc<AppointmentEvent, AppointmentState> {
           );
     });
 
-    on<AppointmentsUpdated>(
-      (event, emit) => emit(AppointmentLoaded(event.appointments)),
-    );
+    on<AppointmentsUpdated>((event, emit) {
+      _lastAppointments = event.appointments;
+      emit(AppointmentLoaded(event.appointments));
+    });
 
     // 2. Operaciones de escritura (CRUD)
     on<AddAppointmentRequested>((event, emit) async {
       // Validar colisión antes de guardar
-      if (state is AppointmentLoaded) {
-        final collision = _findCollision(
-          event.appointment,
-          (state as AppointmentLoaded).appointments,
-        );
+
+      // AddAppointmentRequested
+      final collision = _findCollision(event.appointment, _lastAppointments);
+
+      // UpdateAppointmentRequested: no validar si la cita queda cancelada,
+      // para poder cancelar una cita aunque se empalme con otra
+      if (event.appointment.status != AppointmentStatus.cancelled) {
+        final others = _lastAppointments
+            .where((a) => a.id != event.appointment.id)
+            .toList();
+        final collision = _findCollision(event.appointment, others);
         if (collision != null) {
           emit(
             AppointmentError(
@@ -78,13 +86,16 @@ class AppointmentBloc extends Bloc<AppointmentEvent, AppointmentState> {
     });
 
     on<UpdateAppointmentRequested>((event, emit) async {
-      if (state is AppointmentLoaded) {
-        // Excluir la cita actual de la validación (no colisiona consigo misma)
-        final otherAppointments = (state as AppointmentLoaded).appointments
+      // AddAppointmentRequested
+      final collision = _findCollision(event.appointment, _lastAppointments);
+
+      // UpdateAppointmentRequested: no validar si la cita queda cancelada,
+      // para poder cancelar una cita aunque se empalme con otra
+      if (event.appointment.status != AppointmentStatus.cancelled) {
+        final others = _lastAppointments
             .where((a) => a.id != event.appointment.id)
             .toList();
-
-        final collision = _findCollision(event.appointment, otherAppointments);
+        final collision = _findCollision(event.appointment, others);
         if (collision != null) {
           emit(
             AppointmentError(

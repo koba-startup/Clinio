@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:syncfusion_flutter_calendar/calendar.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/entities/appointment_entity.dart';
 import '../../../../core/entities/patient_entity.dart';
@@ -10,7 +9,6 @@ import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../patients/presentation/bloc/patient_bloc.dart';
 import '../bloc/appointment_bloc.dart';
 import '../widgets/add_appointment_modal.dart';
-import '../widgets/appointment_data_source.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 class AppointmentsPage extends StatefulWidget {
@@ -22,15 +20,396 @@ class AppointmentsPage extends StatefulWidget {
 
 enum _AgendaView { day, week, month }
 
+// ─── HORARIO DEL CONSULTORIO (ajustar al real) ───────────────────────────────
+const int _kStartHour = 8;
+const int _kEndHour = 20;
+const Set<int> _kWorkingWeekdays = {
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+}; // 1 = lunes … 7 = domingo
+
+// ─── HELPERS DE FECHA ────────────────────────────────────────────────────────
+DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+DateTime _addDays(DateTime d, int days) =>
+    DateTime(d.year, d.month, d.day + days);
+
+DateTime _weekStart(DateTime d) => _addDays(d, -(d.weekday - 1));
+
+bool _sameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+DateTime _roundUp15(DateTime t) {
+  final add = (15 - t.minute % 15) % 15;
+  return DateTime(t.year, t.month, t.day, t.hour, t.minute + add);
+}
+
 class _AppointmentsPageState extends State<AppointmentsPage> {
-  final CalendarController _calendarController = CalendarController();
   List<AppointmentEntity> _currentAppointments = [];
   _AgendaView _currentView = _AgendaView.day;
+  DateTime _selectedDate = _dateOnly(DateTime.now());
+
+  Color _loadColor(int? free) {
+    if (free == null) return Colors.grey;
+    if (free == 0) return Colors.red.shade700;
+    if (free < 60) return Colors.deepOrange.shade700;
+    if (free < 180) return Colors.amber.shade800;
+    return Colors.green.shade700;
+  }
+
+  Widget _legendItem(Color c, String text) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(
+          color: c.withOpacity(0.25),
+          border: Border.all(color: c),
+          borderRadius: BorderRadius.circular(3),
+        ),
+      ),
+      const SizedBox(width: 4),
+      Text(text, style: const TextStyle(fontSize: 11)),
+    ],
+  );
+
+  Widget _buildMonthView(BuildContext context, String dentistId) {
+    final scheme = Theme.of(context).colorScheme;
+    final now = DateTime.now();
+    final first = DateTime(_selectedDate.year, _selectedDate.month, 1);
+    final daysInMonth = DateTime(first.year, first.month + 1, 0).day;
+    final gridStart = _weekStart(first);
+    final weeks = ((first.weekday - 1 + daysInMonth) / 7).ceil();
+    const dayNames = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+
+    Widget cell(DateTime day) {
+      final inMonth = day.month == first.month;
+      final isToday = _sameDay(day, now);
+      final free = _freeMinutes(day);
+      final color = _loadColor(free);
+      final count = _currentAppointments
+          .where((a) =>
+      a.status != AppointmentStatus.cancelled && _sameDay(a.dateTime, day))
+          .length;
+
+      String? label;
+      if (inMonth) {
+        if (free == null) {
+          label = _kWorkingWeekdays.contains(day.weekday) ? null : 'Cerrado';
+        } else if (free == 0) {
+          label = 'Lleno';
+        } else {
+          label = '${_formatMinutes(free)} libres';
+        }
+      }
+
+      final tinted = inMonth && free != null;
+
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() {
+            _selectedDate = day;
+            _currentView = _AgendaView.day;
+          }),
+          child: Container(
+            margin: const EdgeInsets.all(2),
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: tinted
+                  ? color.withOpacity(0.14)
+                  : (inMonth ? Colors.grey.withOpacity(0.06) : Colors.transparent),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: isToday
+                    ? scheme.primary
+                    : (tinted ? color.withOpacity(0.35) : Colors.grey.withOpacity(0.15)),
+                width: isToday ? 2 : 1,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${day.day}',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: isToday ? FontWeight.bold : FontWeight.w600,
+                    color: inMonth ? null : Colors.grey[400],
+                  ),
+                ),
+                const Spacer(),
+                if (label != null)
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                if (inMonth && count > 0)
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '$count cita${count > 1 ? 's' : ''}',
+                      style: TextStyle(fontSize: 10, color: Colors.grey[600]),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+          child: Row(
+            children: dayNames
+                .map(
+                  (n) => Expanded(
+                child: Center(
+                  child: Text(
+                    n,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey[600],
+                    ),
+                  ),
+                ),
+              ),
+            )
+                .toList(),
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: LayoutBuilder(
+              builder: (context, c) {
+                var rowH = c.maxHeight / weeks;
+                if (rowH < 84) rowH = 84;
+                if (rowH > 130) rowH = 130;
+                return SingleChildScrollView(
+                  child: Column(
+                    children: List.generate(weeks, (w) {
+                      return SizedBox(
+                        height: rowH,
+                        child: Row(
+                          children: List.generate(
+                            7,
+                                (d) => cell(_addDays(gridStart, w * 7 + d)),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 80, 12),
+          child: Wrap(
+            spacing: 14,
+            runSpacing: 4,
+            children: [
+              _legendItem(_loadColor(240), '3h o más libres'),
+              _legendItem(_loadColor(120), 'Menos de 3h'),
+              _legendItem(_loadColor(30), 'Menos de 1h'),
+              _legendItem(_loadColor(0), 'Lleno'),
+              _legendItem(_loadColor(null), 'Cerrado / pasado'),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   void dispose() {
-    _calendarController.dispose();
     super.dispose();
+  }
+
+  List<(DateTime, DateTime)> _busyRanges(DateTime day) {
+    final ranges = <(DateTime, DateTime)>[];
+    for (final a in _currentAppointments) {
+      if (a.status == AppointmentStatus.cancelled ||
+          !_sameDay(a.dateTime, day)) {
+        continue;
+      }
+      ranges.add((
+        a.dateTime,
+        a.dateTime.add(Duration(minutes: a.durationMinutes)),
+      ));
+    }
+    ranges.sort((x, y) => x.$1.compareTo(y.$1));
+    return ranges;
+  }
+
+  /// Minutos libres del día. null = cerrado, día pasado o ya terminó el horario.
+  int? _freeMinutes(DateTime day) {
+    final now = DateTime.now();
+    if (day.isBefore(_dateOnly(now)) ||
+        !_kWorkingWeekdays.contains(day.weekday)) {
+      return null;
+    }
+    final dayStart = DateTime(day.year, day.month, day.day, _kStartHour);
+    final dayEnd = DateTime(day.year, day.month, day.day, _kEndHour);
+    if (_sameDay(day, now) && !now.isBefore(dayEnd)) return null;
+
+    var cursor = dayStart;
+    if (_sameDay(day, now) && now.isAfter(cursor)) cursor = now;
+
+    var free = 0;
+    for (final (start, end) in _busyRanges(day)) {
+      if (start.isAfter(cursor)) {
+        final gapEnd = start.isAfter(dayEnd) ? dayEnd : start;
+        free += gapEnd.difference(cursor).inMinutes;
+      }
+      if (end.isAfter(cursor)) cursor = end;
+      if (!cursor.isBefore(dayEnd)) return free;
+    }
+    if (cursor.isBefore(dayEnd)) free += dayEnd.difference(cursor).inMinutes;
+    return free;
+  }
+
+  String _formatMinutes(int minutes) {
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    if (h == 0) return '$m min';
+    return m == 0 ? '${h}h' : '${h}h ${m}min';
+  }
+
+  String _formatWeekRange(DateTime start, DateTime end) {
+    const m = [
+      '',
+      'ene',
+      'feb',
+      'mar',
+      'abr',
+      'may',
+      'jun',
+      'jul',
+      'ago',
+      'sep',
+      'oct',
+      'nov',
+      'dic',
+    ];
+    return start.month == end.month
+        ? '${start.day} – ${end.day} ${m[end.month]} ${end.year}'
+        : '${start.day} ${m[start.month]} – ${end.day} ${m[end.month]} ${end.year}';
+  }
+
+  String _formatMonth(DateTime d) {
+    const months = [
+      '', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+      'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+    ];
+    return '${months[d.month]} ${d.year}';
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 2, 12, 31),
+    );
+    if (picked != null) setState(() => _selectedDate = _dateOnly(picked));
+  }
+
+  void _bookSlot(BuildContext context, String dentistId, DateTime slot) {
+    if (slot.isBefore(DateTime.now())) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Ese horario ya pasó')));
+      return;
+    }
+    _showAddAppointment(context, dentistId, initialDateTime: slot);
+  }
+
+  Widget _buildDateNavigator(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isWeek = _currentView == _AgendaView.week;
+    final step = isWeek ? 7 : 1;
+    final today = _dateOnly(DateTime.now());
+    final weekStart = _weekStart(_selectedDate);
+    final label = isWeek
+        ? _formatWeekRange(weekStart, _addDays(weekStart, 6))
+        : _formatDate(_selectedDate);
+    final isCurrent = isWeek
+        ? _sameDay(weekStart, _weekStart(today))
+        : _sameDay(_selectedDate, today);
+
+    return Container(
+      color: scheme.primaryContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        children: [
+          IconButton(
+            icon: const Icon(Icons.chevron_left),
+            tooltip: isWeek ? 'Semana anterior' : 'Día anterior',
+            onPressed: () =>
+                setState(() => _selectedDate = _addDays(_selectedDate, -step)),
+          ),
+          IconButton(
+            icon: const Icon(Icons.chevron_right),
+            tooltip: isWeek ? 'Semana siguiente' : 'Día siguiente',
+            onPressed: () =>
+                setState(() => _selectedDate = _addDays(_selectedDate, step)),
+          ),
+          Expanded(
+            child: InkWell(
+              onTap: _pickDate,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 4,
+                ),
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: isCurrent
+                ? null
+                : () => setState(() => _selectedDate = today),
+            child: const Text('Hoy'),
+          ),
+          IconButton(
+            icon: const Icon(Icons.edit_calendar),
+            tooltip: 'Elegir fecha',
+            onPressed: _pickDate,
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -127,16 +506,34 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
               return const Center(child: CircularProgressIndicator());
             }
 
-            return switch (_currentView) {
-              _AgendaView.day => _buildDayView(context, dentistId),
-              _AgendaView.week => _buildWeekView(context, dentistId),
-              _AgendaView.month => _buildCalendar(context, dentistId),
-            };
+            return Column(
+              children: [
+                _buildDateNavigator(context), // ya no depende de la vista
+                Expanded(
+                  child: switch (_currentView) {
+                    _AgendaView.day => _buildDayView(context, dentistId),
+                    _AgendaView.week => _buildWeekView(context, dentistId),
+                    _AgendaView.month => _buildMonthView(context, dentistId),
+                  },
+                ),
+              ],
+            );
           },
         ),
         floatingActionButton: Builder(
           builder: (context) => FloatingActionButton(
-            onPressed: () => _showAddAppointment(context, dentistId),
+            onPressed: () => _showAddAppointment(
+              context,
+              dentistId,
+              initialDateTime: _sameDay(_selectedDate, DateTime.now())
+                  ? null
+                  : DateTime(
+                      _selectedDate.year,
+                      _selectedDate.month,
+                      _selectedDate.day,
+                      _kStartHour,
+                    ),
+            ),
             child: const Icon(Icons.add),
           ),
         ),
@@ -216,66 +613,95 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
 
   Widget _buildWeekView(BuildContext context, String dentistId) {
     final now = DateTime.now();
-    final startOfWeek = now.subtract(Duration(days: now.weekday - 1));
+    final startOfWeek = _weekStart(_selectedDate);
     const dayNames = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
-    const startHour = 8;
-    const endHour = 20;
+    const totalHours = _kEndHour - _kStartHour;
     const hourHeight = 64.0;
     const timeColWidth = 44.0;
+    const gridHeight = totalHours * hourHeight;
+    final scheme = Theme.of(context).colorScheme;
 
     return Column(
       children: [
-        // ── Header días ────────────────────────────────────────────────
+        // ── Header: día + espacio libre ──────────────────────────────
         Container(
-          color: Theme.of(context).colorScheme.primaryContainer,
+          color: scheme.primaryContainer,
           child: Row(
             children: [
-              SizedBox(width: timeColWidth), // espacio para columna de horas
+              const SizedBox(width: timeColWidth),
               ...List.generate(7, (i) {
-                final day = startOfWeek.add(Duration(days: i));
-                final isToday =
-                    day.day == now.day &&
-                    day.month == now.month &&
-                    day.year == now.year;
+                final day = _addDays(startOfWeek, i);
+                final isToday = _sameDay(day, now);
+                final free = _freeMinutes(day);
+
+                String label;
+                Color labelColor;
+                if (free == null) {
+                  label = _kWorkingWeekdays.contains(day.weekday)
+                      ? '—'
+                      : 'Cerrado';
+                  labelColor = Colors.grey;
+                } else if (free == 0) {
+                  label = 'Lleno';
+                  labelColor = Colors.red;
+                } else {
+                  label = '${_formatMinutes(free)} libres';
+                  labelColor = Colors.green.shade700;
+                }
+
                 return Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    decoration: isToday
-                        ? BoxDecoration(
-                            border: Border(
-                              bottom: BorderSide(
-                                color: Theme.of(context).colorScheme.primary,
-                                width: 2,
+                  child: InkWell(
+                    onTap: () => setState(() {
+                      _selectedDate = day;
+                      _currentView = _AgendaView.day;
+                    }),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      decoration: isToday
+                          ? BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: scheme.primary,
+                                  width: 2,
+                                ),
+                              ),
+                            )
+                          : null,
+                      child: Column(
+                        children: [
+                          Text(
+                            dayNames[day.weekday],
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isToday
+                                  ? scheme.primary
+                                  : scheme.onPrimaryContainer,
+                            ),
+                          ),
+                          Text(
+                            '${day.day}',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: isToday
+                                  ? scheme.primary
+                                  : scheme.onPrimaryContainer,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: labelColor,
                               ),
                             ),
-                          )
-                        : null,
-                    child: Column(
-                      children: [
-                        Text(
-                          dayNames[day.weekday],
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: isToday
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(
-                                    context,
-                                  ).colorScheme.onPrimaryContainer,
                           ),
-                        ),
-                        Text(
-                          '${day.day}',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: isToday
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(
-                                    context,
-                                  ).colorScheme.onPrimaryContainer,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -283,14 +709,13 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
             ],
           ),
         ),
-
         const Divider(height: 1),
 
-        // ── Grilla scrolleable ──────────────────────────────────────────
+        // ── Grilla ───────────────────────────────────────────────────
         Expanded(
           child: SingleChildScrollView(
             child: SizedBox(
-              height: (endHour - startHour) * hourHeight,
+              height: gridHeight,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -298,7 +723,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
                   SizedBox(
                     width: timeColWidth,
                     child: Column(
-                      children: List.generate(endHour - startHour, (i) {
+                      children: List.generate(totalHours, (i) {
                         return SizedBox(
                           height: hourHeight,
                           child: Align(
@@ -306,7 +731,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
                             child: Padding(
                               padding: const EdgeInsets.only(top: 4),
                               child: Text(
-                                '${(startHour + i).toString().padLeft(2, '0')}:00',
+                                '${(_kStartHour + i).toString().padLeft(2, '0')}:00',
                                 style: TextStyle(
                                   fontSize: 10,
                                   color: Colors.grey[500],
@@ -321,152 +746,186 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
 
                   // Columnas de cada día
                   ...List.generate(7, (dayIndex) {
-                    final day = startOfWeek.add(Duration(days: dayIndex));
-                    final isToday =
-                        day.day == now.day &&
-                        day.month == now.month &&
-                        day.year == now.year;
+                    final day = _addDays(startOfWeek, dayIndex);
+                    final isToday = _sameDay(day, now);
+                    final isPastDay = day.isBefore(_dateOnly(now));
+                    final isOpen = _kWorkingWeekdays.contains(day.weekday);
+                    final canBook = isOpen && !isPastDay;
 
-                    // Citas del día sin canceladas
                     final dayAppts = _currentAppointments
                         .where(
                           (a) =>
                               a.status != AppointmentStatus.cancelled &&
-                              a.dateTime.year == day.year &&
-                              a.dateTime.month == day.month &&
-                              a.dateTime.day == day.day,
+                              _sameDay(a.dateTime, day),
                         )
                         .toList();
 
+                    // Porción del día que ya pasó (solo hoy)
+                    double? elapsed;
+                    if (isToday) {
+                      final raw =
+                          ((now.hour - _kStartHour) * 60 + now.minute) *
+                          hourHeight /
+                          60;
+                      elapsed = raw < 0
+                          ? 0.0
+                          : (raw > gridHeight ? gridHeight : raw);
+                    }
+
                     return Expanded(
-                      child: Stack(
-                        children: [
-                          // Fondo con líneas por hora y color de hoy
-                          Column(
-                            children: List.generate(endHour - startHour, (i) {
-                              return Container(
-                                height: hourHeight,
-                                decoration: BoxDecoration(
-                                  color: isToday
-                                      ? Theme.of(context)
-                                            .colorScheme
-                                            .primaryContainer
-                                            .withOpacity(0.15)
-                                      : Colors.transparent,
-                                  border: Border(
-                                    top: BorderSide(
-                                      color: Colors.grey.withOpacity(0.15),
+                      child: SizedBox(
+                        height: gridHeight,
+                        child: Stack(
+                          children: [
+                            // Fondo: verde tenue = disponible, gris = cerrado/pasado
+                            Column(
+                              children: List.generate(totalHours, (i) {
+                                return Container(
+                                  height: hourHeight,
+                                  decoration: BoxDecoration(
+                                    color: canBook
+                                        ? Colors.green.withOpacity(0.06)
+                                        : Colors.grey.withOpacity(0.10),
+                                    border: Border(
+                                      top: BorderSide(
+                                        color: Colors.grey.withOpacity(0.15),
+                                      ),
+                                      left: BorderSide(
+                                        color: Colors.grey.withOpacity(0.15),
+                                      ),
                                     ),
-                                    left: BorderSide(
-                                      color: Colors.grey.withOpacity(0.15),
+                                  ),
+                                );
+                              }),
+                            ),
+
+                            // Huecos clicables (hover + tap)
+                            if (canBook)
+                              Positioned.fill(
+                                child: _FreeSlotLayer(
+                                  day: day,
+                                  startHour: _kStartHour,
+                                  totalHours: totalHours,
+                                  hourHeight: hourHeight,
+                                  canBook: (slot) =>
+                                      !slot.isBefore(DateTime.now()),
+                                  onSelect: (slot) =>
+                                      _bookSlot(context, dentistId, slot),
+                                ),
+                              ),
+
+                            // Lo que ya pasó hoy, en gris
+                            if (elapsed != null && elapsed > 0)
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                height: elapsed,
+                                child: IgnorePointer(
+                                  child: Container(
+                                    color: Colors.grey.withOpacity(0.12),
+                                  ),
+                                ),
+                              ),
+
+                            // Bloques de citas
+                            ...dayAppts.map<Widget>((appt) {
+                              final startMinutes =
+                                  (appt.dateTime.hour - _kStartHour) * 60 +
+                                  appt.dateTime.minute;
+                              if (startMinutes < 0 ||
+                                  appt.dateTime.hour >= _kEndHour) {
+                                return const SizedBox.shrink();
+                              }
+                              final topOffset = startMinutes * hourHeight / 60;
+                              final blockHeight =
+                                  appt.durationMinutes * hourHeight / 60;
+
+                              return Positioned(
+                                top: topOffset,
+                                left: 1,
+                                right: 1,
+                                height: blockHeight.clamp(
+                                  20.0,
+                                  double.infinity,
+                                ),
+                                child: GestureDetector(
+                                  onTap: () => _showAppointmentDetail(
+                                    context,
+                                    appt,
+                                    dentistId,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _statusColor(
+                                        appt.status,
+                                      ).withOpacity(0.85),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          appt.patientName.split(' ').first,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                        if (blockHeight > 32)
+                                          Text(
+                                            appt.treatment,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 9,
+                                              color: Colors.white70,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                 ),
                               );
                             }),
-                          ),
 
-                          // Bloques de citas posicionados
-                          ...dayAppts.map((appt) {
-                            final startMinutes =
-                                (appt.dateTime.hour - startHour) * 60 +
-                                appt.dateTime.minute;
-                            final topOffset = startMinutes * hourHeight / 60;
-                            final blockHeight =
-                                appt.durationMinutes * hourHeight / 60;
-
-                            // No renderizar si está fuera del rango visible
-                            if (startMinutes < 0 ||
-                                appt.dateTime.hour >= endHour) {
-                              return const SizedBox.shrink();
-                            }
-
-                            return Positioned(
-                              top: topOffset,
-                              left: 1,
-                              right: 1,
-                              height: blockHeight.clamp(20.0, double.infinity),
-                              child: GestureDetector(
-                                onTap: () => _showAppointmentDetail(
-                                  context,
-                                  appt,
-                                  dentistId,
-                                ),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: _statusColor(
-                                      appt.status,
-                                    ).withOpacity(0.85),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                            // Línea de hora actual
+                            if (elapsed != null &&
+                                elapsed > 0 &&
+                                elapsed < gridHeight)
+                              Positioned(
+                                top: elapsed,
+                                left: 0,
+                                right: 0,
+                                child: IgnorePointer(
+                                  child: Row(
                                     children: [
-                                      Text(
-                                        appt.patientName.split(' ').first,
-                                        style: const TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.white,
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: scheme.primary,
+                                          shape: BoxShape.circle,
                                         ),
-                                        overflow: TextOverflow.ellipsis,
                                       ),
-                                      if (blockHeight > 32)
-                                        Text(
-                                          appt.treatment,
-                                          style: const TextStyle(
-                                            fontSize: 9,
-                                            color: Colors.white70,
-                                          ),
-                                          overflow: TextOverflow.ellipsis,
+                                      Expanded(
+                                        child: Container(
+                                          height: 1.5,
+                                          color: scheme.primary,
                                         ),
+                                      ),
                                     ],
                                   ),
                                 ),
                               ),
-                            );
-                          }),
-
-                          // Línea de hora actual — solo en el día de hoy
-                          if (isToday &&
-                              now.hour >= startHour &&
-                              now.hour < endHour)
-                            Positioned(
-                              top:
-                                  ((now.hour - startHour) * 60 + now.minute) *
-                                  hourHeight /
-                                  60,
-                              left: 0,
-                              right: 0,
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 8,
-                                    height: 8,
-                                    decoration: BoxDecoration(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.primary,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Container(
-                                      height: 1.5,
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     );
                   }),
@@ -493,131 +952,107 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
 
   Widget _buildDayView(BuildContext context, String dentistId) {
     final now = DateTime.now();
-    const startHour = 8;
-    const endHour = 20;
+    final day = _selectedDate;
+    final dayStart = DateTime(day.year, day.month, day.day, _kStartHour);
+    final dayEnd = DateTime(day.year, day.month, day.day, _kEndHour);
+    final isClosed = !_kWorkingWeekdays.contains(day.weekday);
+    final isPastDay = day.isBefore(_dateOnly(now));
 
-    final dayStart = DateTime(now.year, now.month, now.day, startHour);
-    final dayEnd = DateTime(now.year, now.month, now.day, endHour);
-
-    // Citas del día ordenadas, sin canceladas
-    final todayAppts =
-        _currentAppointments
-            .where(
-              (a) =>
-                  a.dateTime.year == now.year &&
-                  a.dateTime.month == now.month &&
-                  a.dateTime.day == now.day,
-            )
-            .toList()
+    final dayAppts =
+        _currentAppointments.where((a) => _sameDay(a.dateTime, day)).toList()
           ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
 
-    // Construir lista de bloques: ocupados y libres intercalados
-    final List<_DayBlock> blocks = [];
-    DateTime cursor = dayStart;
+    final blocks = <_DayBlock>[];
 
-    for (final appt in todayAppts) {
-      final apptStart = appt.dateTime;
-      final apptEnd = appt.dateTime.add(
-        Duration(minutes: appt.durationMinutes),
+    void addFree(DateTime from, DateTime to) {
+      if (isClosed || isPastDay) return;
+      var start = from;
+      if (_sameDay(day, now) && start.isBefore(now)) start = _roundUp15(now);
+      if (!to.isAfter(start)) return;
+      blocks.add(
+        _DayBlock.free(start: start, minutes: to.difference(start).inMinutes),
       );
-      if (apptEnd.isBefore(dayStart) || apptStart.isAfter(dayEnd)) continue;
+    }
 
-      final isCancelled = appt.status == AppointmentStatus.cancelled;
+    var cursor = dayStart;
+    for (final appt in dayAppts) {
+      final s = appt.dateTime;
+      final e = s.add(Duration(minutes: appt.durationMinutes));
+      final cancelled = appt.status == AppointmentStatus.cancelled;
 
-      if (!isCancelled && apptStart.isAfter(cursor)) {
-        final freeMinutes = apptStart.difference(cursor).inMinutes;
-        blocks.add(_DayBlock.free(start: cursor, minutes: freeMinutes));
+      if (!cancelled && s.isAfter(cursor)) {
+        addFree(cursor, s.isAfter(dayEnd) ? dayEnd : s);
       }
-
       blocks.add(_DayBlock.appointment(appt));
-
-      // Solo avanzar el cursor si la cita NO está cancelada
-      if (!isCancelled) {
-        cursor = apptEnd.isAfter(dayEnd) ? dayEnd : apptEnd;
-      }
+      if (!cancelled && e.isAfter(cursor)) cursor = e;
     }
+    if (cursor.isBefore(dayEnd)) addFree(cursor, dayEnd);
 
-    // Bloque libre al final del día
-    if (cursor.isBefore(dayEnd)) {
-      final freeMinutes = dayEnd.difference(cursor).inMinutes;
-      blocks.add(_DayBlock.free(start: cursor, minutes: freeMinutes));
-    }
+    final activeCount = dayAppts
+        .where((a) => a.status != AppointmentStatus.cancelled)
+        .length;
+    final free = _freeMinutes(day);
+    final summary = [
+      activeCount == 0
+          ? 'Sin citas'
+          : '$activeCount cita${activeCount > 1 ? 's' : ''}',
+      if (isClosed)
+        'Sin atención'
+      else if (free != null)
+        '${_formatMinutes(free)} libres',
+    ].join(' · ');
 
     return Column(
       children: [
-        // Encabezado
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          color: Theme.of(context).colorScheme.primaryContainer,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _formatDate(now),
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: Theme.of(context).colorScheme.onPrimaryContainer,
-                ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              summary,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: Colors.grey[700],
               ),
-              const SizedBox(height: 2),
-              Text(
-                todayAppts.isEmpty
-                    ? 'Sin citas hoy'
-                    : '${todayAppts.length} cita${todayAppts.length > 1 ? 's' : ''}',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onPrimaryContainer.withOpacity(0.7),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
-
-        // Lista de bloques
         Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            itemCount: blocks.length,
-            itemBuilder: (context, index) {
-              final block = blocks[index];
-              return block.isAppointment
-                  ? _AppointmentBlock(
-                      appointment: block.appointment!,
-                      onTap: () => _showAppointmentDetail(
-                        context,
-                        block.appointment!,
-                        dentistId,
-                      ),
-                    )
-                  : _FreeBlock(start: block.start!, minutes: block.minutes!);
-            },
-          ),
+          child: blocks.isEmpty
+              ? Center(
+                  child: Text(
+                    isClosed ? 'Día sin atención' : 'Sin citas este día',
+                    style: TextStyle(
+                      color: Colors.grey[400],
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.only(top: 8, bottom: 88),
+                  itemCount: blocks.length,
+                  itemBuilder: (context, index) {
+                    final block = blocks[index];
+                    return block.isAppointment
+                        ? _AppointmentBlock(
+                            appointment: block.appointment!,
+                            onTap: () => _showAppointmentDetail(
+                              context,
+                              block.appointment!,
+                              dentistId,
+                            ),
+                          )
+                        : _FreeBlock(
+                            start: block.start!,
+                            minutes: block.minutes!,
+                            onTap: () =>
+                                _bookSlot(context, dentistId, block.start!),
+                          );
+                  },
+                ),
         ),
       ],
-    );
-  }
-
-  // ─── VISTA CALENDARIO ────────────────────────────────────────────────────
-
-  Widget _buildCalendar(BuildContext context, String dentistId) {
-    return SfCalendar(
-      controller: _calendarController,
-      view: CalendarView.month,
-      dataSource: AppointmentDataSource(_currentAppointments),
-      timeSlotViewSettings: const TimeSlotViewSettings(
-        startHour: 7,
-        endHour: 20,
-      ),
-      onTap: (details) {
-        if (details.appointments != null && details.appointments!.isNotEmpty) {
-          final appo = details.appointments!.first as AppointmentEntity;
-          _showAppointmentDetail(context, appo, dentistId);
-        }
-      },
     );
   }
 
@@ -663,11 +1098,13 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
     BuildContext context,
     String dentistId, {
     PatientEntity? preselectedPatient,
+    DateTime? initialDateTime,
   }) {
     final appointmentBloc = context.read<AppointmentBloc>();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      constraints: const BoxConstraints(maxWidth: 560),
       builder: (modalContext) => MultiBlocProvider(
         providers: [
           BlocProvider.value(value: appointmentBloc),
@@ -679,6 +1116,8 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
         child: AddAppointmentModal(
           dentistId: dentistId,
           preselectedPatient: preselectedPatient,
+          initialDateTime: initialDateTime,
+          existingAppointments: _currentAppointments,
           onSave: (newAppo) {
             appointmentBloc.add(AddAppointmentRequested(newAppo, dentistId));
           },
@@ -1353,14 +1792,15 @@ class _AppointmentBlock extends StatelessWidget {
 class _FreeBlock extends StatelessWidget {
   final DateTime start;
   final int minutes;
+  final VoidCallback? onTap;
 
-  const _FreeBlock({required this.start, required this.minutes});
+  const _FreeBlock({required this.start, required this.minutes, this.onTap});
 
   String _formatTime(DateTime dt) =>
       '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 
   String _formatDuration(int minutes) {
-    if (minutes < 60) return '${minutes} min libres';
+    if (minutes < 60) return '$minutes min libres';
     final h = minutes ~/ 60;
     final m = minutes % 60;
     return m == 0 ? '${h}h libres' : '${h}h ${m}min libres';
@@ -1368,48 +1808,150 @@ class _FreeBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.grey.withOpacity(0.06),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: Colors.grey.withOpacity(0.2),
-          style: BorderStyle.solid,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.green.withOpacity(0.07),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.green.withOpacity(0.25)),
         ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 4,
-            height: 36,
-            decoration: BoxDecoration(
-              color: Colors.grey[300],
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Text(
-            _formatTime(start),
-            style: TextStyle(
-              fontSize: 13,
-              color: Colors.grey[500],
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              _formatDuration(minutes),
-              style: TextStyle(
-                fontSize: 13,
-                color: Colors.grey[400],
-                fontStyle: FontStyle.italic,
+        child: Row(
+          children: [
+            Container(
+              width: 4,
+              height: 36,
+              decoration: BoxDecoration(
+                color: Colors.green[300],
+                borderRadius: BorderRadius.circular(2),
               ),
             ),
-          ),
-        ],
+            const SizedBox(width: 12),
+            Text(
+              _formatTime(start),
+              style: TextStyle(
+                fontSize: 13,
+                color: Colors.green[800],
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _formatDuration(minutes),
+                style: TextStyle(fontSize: 13, color: Colors.green[700]),
+              ),
+            ),
+            if (onTap != null)
+              Icon(
+                Icons.add_circle_outline,
+                size: 18,
+                color: Colors.green[700],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// Capa interactiva sobre las celdas libres de un día en la grilla semanal
+class _FreeSlotLayer extends StatefulWidget {
+  final DateTime day;
+  final int startHour;
+  final int totalHours;
+  final double hourHeight;
+  final bool Function(DateTime slot) canBook;
+  final void Function(DateTime slot) onSelect;
+
+  const _FreeSlotLayer({
+    required this.day,
+    required this.startHour,
+    required this.totalHours,
+    required this.hourHeight,
+    required this.canBook,
+    required this.onSelect,
+  });
+
+  @override
+  State<_FreeSlotLayer> createState() => _FreeSlotLayerState();
+}
+
+class _FreeSlotLayerState extends State<_FreeSlotLayer> {
+  static const int _snapMinutes = 30;
+  DateTime? _hoverSlot;
+
+  DateTime? _slotAt(double dy) {
+    final minutes = (dy / widget.hourHeight * 60).floor();
+    if (minutes < 0 || minutes >= widget.totalHours * 60) return null;
+    final snapped = (minutes ~/ _snapMinutes) * _snapMinutes;
+    return DateTime(
+      widget.day.year,
+      widget.day.month,
+      widget.day.day,
+      widget.startHour,
+      snapped,
+    );
+  }
+
+  void _onHover(PointerEvent e) {
+    final slot = _slotAt(e.localPosition.dy);
+    final next = (slot != null && widget.canBook(slot)) ? slot : null;
+    if (next != _hoverSlot) setState(() => _hoverSlot = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final slot = _hoverSlot;
+
+    return MouseRegion(
+      cursor: slot != null ? SystemMouseCursors.click : MouseCursor.defer,
+      onHover: _onHover,
+      onExit: (_) => setState(() => _hoverSlot = null),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (d) {
+          final s = _slotAt(d.localPosition.dy);
+          if (s != null) widget.onSelect(s);
+        },
+        child: Stack(
+          children: [
+            if (slot != null)
+              Positioned(
+                top:
+                    ((slot.hour - widget.startHour) * 60 + slot.minute) *
+                    widget.hourHeight /
+                    60,
+                left: 2,
+                right: 2,
+                height: _snapMinutes * widget.hourHeight / 60,
+                child: IgnorePointer(
+                  child: Container(
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: scheme.primary.withOpacity(0.5),
+                      ),
+                    ),
+                    child: Text(
+                      '+ ${slot.hour.toString().padLeft(2, '0')}:${slot.minute.toString().padLeft(2, '0')}',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
