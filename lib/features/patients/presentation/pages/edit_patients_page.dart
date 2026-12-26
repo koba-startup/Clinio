@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../../core/widgets/phone_field.dart';
 import '../../../../core/entities/patient_entity.dart';
 import '../bloc/patient_bloc.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class EditPatientPage extends StatelessWidget {
   final PatientEntity patient;
@@ -229,7 +230,7 @@ class _EditPatientViewState extends State<_EditPatientView> {
                   child: Column(
                     children: [
                       GestureDetector(
-                        onTap: _isSaving ? null : _showImageSourceSheet,
+                        onTap: (_isSaving || kIsWeb) ? null : _showImageSourceSheet,
                         child: Stack(
                           alignment: Alignment.bottomRight,
                           children: [

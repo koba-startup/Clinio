@@ -8,11 +8,13 @@ import '../../../patients/presentation/bloc/patient_bloc.dart';
 class AddAppointmentModal extends StatefulWidget {
   final String dentistId;
   final Function(AppointmentEntity) onSave;
+  final PatientEntity? preselectedPatient;
 
   const AddAppointmentModal({
     super.key,
     required this.dentistId,
     required this.onSave,
+    this.preselectedPatient,
   });
 
   @override
@@ -35,6 +37,15 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
     'Otro',
   ];
   String? _selectedTreatment;
+
+  @override
+  void initState() {
+    super.initState();
+    // Si viene de reagendar, prellenar el paciente
+    if (widget.preselectedPatient != null) {
+      _selectedPatient = widget.preselectedPatient;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {

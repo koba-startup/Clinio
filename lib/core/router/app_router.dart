@@ -29,7 +29,14 @@ class AppRouter {
       final authState = context.read<AuthBloc>().state;
       final bool loggingIn = state.matchedLocation == login;
 
-      if (authState is AuthInitial || authState is AuthLoading) return null; // ← línea nueva
+      // Sesión aún sin resolver (típico al recargar en web):
+      // solo se permite '/' o login; el resto vuelve al inicio
+      if (authState is AuthInitial || authState is AuthLoading) {
+        return (state.matchedLocation == appointments || loggingIn)
+            ? null
+            : appointments;
+      }
+
       if (authState is Unauthenticated && !loggingIn) return login;
       if (authState is Authenticated && loggingIn) return appointments;
 

@@ -11,6 +11,7 @@ import '../../../patients/presentation/bloc/patient_bloc.dart';
 import '../bloc/appointment_bloc.dart';
 import '../widgets/add_appointment_modal.dart';
 import '../widgets/appointment_data_source.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class AppointmentsPage extends StatefulWidget {
   const AppointmentsPage({super.key});
@@ -139,6 +140,76 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
             child: const Icon(Icons.add),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String label) => Text(
+    label,
+    style: const TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+      color: Colors.grey,
+    ),
+  );
+
+  Widget _actionButton({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required bool filled,
+    required VoidCallback onTap,
+  }) {
+    return filled
+        ? ElevatedButton.icon(
+            icon: Icon(icon, size: 16),
+            label: Text(label, style: const TextStyle(fontSize: 13)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: color,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 10),
+            ),
+            onPressed: onTap,
+          )
+        : OutlinedButton.icon(
+            icon: Icon(icon, size: 16),
+            label: Text(label, style: const TextStyle(fontSize: 13)),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: color,
+              side: BorderSide(color: color),
+              padding: const EdgeInsets.symmetric(vertical: 10),
+            ),
+            onPressed: onTap,
+          );
+  }
+
+  void _confirmDelete(
+    BuildContext context,
+    AppointmentBloc bloc,
+    AppointmentEntity appo,
+    String dentistId,
+  ) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Eliminar cita'),
+        content: Text(
+          '¿Eliminar la cita de ${appo.patientName}? Esta acción no se puede deshacer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              bloc.add(DeleteAppointmentRequested(appo.id, dentistId));
+            },
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('Eliminar'),
+          ),
+        ],
       ),
     );
   }
@@ -433,7 +504,6 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
         _currentAppointments
             .where(
               (a) =>
-                  a.status != AppointmentStatus.cancelled &&
                   a.dateTime.year == now.year &&
                   a.dateTime.month == now.month &&
                   a.dateTime.day == now.day,
@@ -450,19 +520,21 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
       final apptEnd = appt.dateTime.add(
         Duration(minutes: appt.durationMinutes),
       );
-
-      // Ignorar citas fuera del rango visible
       if (apptEnd.isBefore(dayStart) || apptStart.isAfter(dayEnd)) continue;
 
-      // Bloque libre antes de esta cita
-      if (apptStart.isAfter(cursor)) {
+      final isCancelled = appt.status == AppointmentStatus.cancelled;
+
+      if (!isCancelled && apptStart.isAfter(cursor)) {
         final freeMinutes = apptStart.difference(cursor).inMinutes;
         blocks.add(_DayBlock.free(start: cursor, minutes: freeMinutes));
       }
 
-      // Bloque de cita
       blocks.add(_DayBlock.appointment(appt));
-      cursor = apptEnd.isAfter(dayEnd) ? dayEnd : apptEnd;
+
+      // Solo avanzar el cursor si la cita NO está cancelada
+      if (!isCancelled) {
+        cursor = apptEnd.isAfter(dayEnd) ? dayEnd : apptEnd;
+      }
     }
 
     // Bloque libre al final del día
@@ -587,7 +659,11 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
 
   // ─── DRAWER ──────────────────────────────────────────────────────────────
 
-  void _showAddAppointment(BuildContext context, String dentistId) {
+  void _showAddAppointment(
+    BuildContext context,
+    String dentistId, {
+    PatientEntity? preselectedPatient,
+  }) {
     final appointmentBloc = context.read<AppointmentBloc>();
     showModalBottomSheet(
       context: context,
@@ -602,6 +678,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
         ],
         child: AddAppointmentModal(
           dentistId: dentistId,
+          preselectedPatient: preselectedPatient,
           onSave: (newAppo) {
             appointmentBloc.add(AddAppointmentRequested(newAppo, dentistId));
           },
@@ -642,8 +719,6 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
     String dentistId,
   ) {
     final appointmentBloc = context.read<AppointmentBloc>();
-
-    // Buscar el paciente en memoria por patientId
     final patientState = context.read<PatientBloc>().state;
     PatientEntity? patient;
     if (patientState is PatientLoaded) {
@@ -654,6 +729,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
 
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       builder: (_) => Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -691,86 +767,233 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
             ],
             const Divider(height: 28),
 
-            // Botón WhatsApp — solo si encontramos el paciente y tiene teléfono
-            if (patient != null && patient.phone.isNotEmpty) ...[
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  icon: const Icon(Icons.message),
-                  label: const Text('Enviar recordatorio por WhatsApp'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF25D366),
-                    // verde WhatsApp
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: () => _sendWhatsAppReminder(appo, patient!),
-                ),
+            // Acciones según estado
+            if (appo.status == AppointmentStatus.pending) ...[
+              // Contacto
+              _sectionLabel('Contactar'),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  if (patient != null && patient.phone.isNotEmpty) ...[
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.message,
+                        label: 'WhatsApp',
+                        color: const Color(0xFF25D366),
+                        filled: true,
+                        onTap: () {
+                          Navigator.pop(context);
+                          _sendWhatsAppReminder(appo, patient!);
+                        },
+                      ),
+                    ),
+                    if (!kIsWeb) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _actionButton(
+                          icon: Icons.phone,
+                          label: 'Llamar',
+                          color: Colors.blueAccent,
+                          filled: false,
+                          onTap: () {
+                            Navigator.pop(context);
+                            _callPatient(patient!);
+                          },
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
               ),
+              const SizedBox(height: 16),
+              _sectionLabel('Estado'),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _actionButton(
+                      icon: Icons.check_circle_outline,
+                      label: 'Confirmar',
+                      color: Colors.orange,
+                      filled: true,
+                      onTap: () {
+                        _updateStatus(
+                          appointmentBloc,
+                          appo,
+                          dentistId,
+                          AppointmentStatus.confirmed,
+                        );
+                        Navigator.pop(context);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _actionButton(
+                      icon: Icons.cancel_outlined,
+                      label: 'Cancelar',
+                      color: Colors.red,
+                      filled: false,
+                      onTap: () {
+                        _updateStatus(
+                          appointmentBloc,
+                          appo,
+                          dentistId,
+                          AppointmentStatus.cancelled,
+                        ); // ← updateStatus, no delete
+                        Navigator.pop(context);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+
+            if (appo.status == AppointmentStatus.confirmed) ...[
+              _sectionLabel('Contactar'),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  if (patient != null && patient.phone.isNotEmpty) ...[
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.message,
+                        label: 'WhatsApp',
+                        color: const Color(0xFF25D366),
+                        filled: true,
+                        onTap: () {
+                          Navigator.pop(context);
+                          _sendWhatsAppReminder(appo, patient!);
+                        },
+                      ),
+                    ),
+                    if (!kIsWeb) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _actionButton(
+                          icon: Icons.phone,
+                          label: 'Llamar',
+                          color: Colors.blueAccent,
+                          filled: false,
+                          onTap: () {
+                            Navigator.pop(context);
+                            _callPatient(patient!);
+                          },
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+              const SizedBox(height: 16),
+              _sectionLabel('Estado'),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _actionButton(
+                      icon: Icons.task_alt,
+                      label: 'Completar',
+                      color: Colors.green,
+                      filled: true,
+                      onTap: () {
+                        _updateStatus(
+                          appointmentBloc,
+                          appo,
+                          dentistId,
+                          AppointmentStatus.completed,
+                        );
+                        Navigator.pop(context);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _actionButton(
+                      icon: Icons.cancel_outlined,
+                      label: 'Cancelar',
+                      color: Colors.red,
+                      filled: false,
+                      onTap: () {
+                        _updateStatus(
+                          appointmentBloc,
+                          appo,
+                          dentistId,
+                          AppointmentStatus.cancelled,
+                        ); // ← updateStatus, no delete
+                        Navigator.pop(context);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+
+            if (appo.status == AppointmentStatus.completed) ...[
+              _sectionLabel('Acciones'),
               const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.phone),
-                  label: Text('Llamar a ${patient.name.split(' ').first}'),
-                  onPressed: () => _callPatient(patient!),
+                child: _actionButton(
+                  icon: Icons.event_repeat,
+                  label: 'Reagendar',
+                  color: Colors.blueAccent,
+                  filled: true,
+                  onTap: () {
+                    Navigator.pop(context);
+                    _showAddAppointment(
+                      context,
+                      dentistId,
+                      preselectedPatient: patient,
+                    );
+                  },
                 ),
               ),
-              const SizedBox(height: 12),
             ],
 
-            // Acciones de estado
-            const Text(
-              'Cambiar estado',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              children: [
-                if (appo.status != AppointmentStatus.confirmed)
-                  _statusButton(
-                    label: 'Confirmar',
-                    color: Colors.orange,
-                    onTap: () {
-                      _updateStatus(
-                        appointmentBloc,
-                        appo,
-                        dentistId,
-                        AppointmentStatus.confirmed,
-                      );
-                      Navigator.pop(context);
-                    },
+            if (appo.status == AppointmentStatus.cancelled) ...[
+              _sectionLabel('Acciones'),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _actionButton(
+                      icon: Icons.event_repeat,
+                      label: 'Reagendar',
+                      color: Colors.blueAccent,
+                      filled: true,
+                      onTap: () {
+                        Navigator.pop(context);
+                        _showAddAppointment(
+                          context,
+                          dentistId,
+                          preselectedPatient: patient,
+                        );
+                      },
+                    ),
                   ),
-                if (appo.status != AppointmentStatus.completed)
-                  _statusButton(
-                    label: 'Completada',
-                    color: Colors.green,
-                    onTap: () {
-                      _updateStatus(
-                        appointmentBloc,
-                        appo,
-                        dentistId,
-                        AppointmentStatus.completed,
-                      );
-                      Navigator.pop(context);
-                    },
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _actionButton(
+                      icon: Icons.delete_outline,
+                      label: 'Eliminar',
+                      color: Colors.red,
+                      filled: false,
+                      onTap: () {
+                        Navigator.pop(context);
+                        _confirmDelete(
+                          context,
+                          appointmentBloc,
+                          appo,
+                          dentistId,
+                        );
+                      },
+                    ),
                   ),
-                if (appo.status != AppointmentStatus.cancelled)
-                  _statusButton(
-                    label: 'Cancelar',
-                    color: Colors.red,
-                    onTap: () {
-                      _updateStatus(
-                        appointmentBloc,
-                        appo,
-                        dentistId,
-                        AppointmentStatus.cancelled,
-                      );
-                      Navigator.pop(context);
-                    },
-                  ),
-              ],
-            ),
+                ],
+              ),
+            ],
+
             const SizedBox(height: 8),
           ],
         ),
@@ -1047,69 +1270,78 @@ class _AppointmentBlock extends StatelessWidget {
     final endTime = appointment.dateTime.add(
       Duration(minutes: appointment.durationMinutes),
     );
+    final isCancelled = appointment.status == AppointmentStatus.cancelled;
 
     return InkWell(
       onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withOpacity(0.4)),
-          // Barra de color izquierda
-        ),
-        child: Row(
-          children: [
-            // Barra de color
-            Container(
-              width: 4,
-              height: 44,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(2),
-              ),
+      child: Opacity(
+        opacity: isCancelled ? 0.5 : 1.0, // ← atenuado si cancelada
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: color.withOpacity(0.4),
+              style: isCancelled ? BorderStyle.solid : BorderStyle.solid,
             ),
-            const SizedBox(width: 12),
-            // Info de la cita
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 4,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Nombre tachado si cancelada
+                    Text(
+                      appointment.patientName,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        decoration: isCancelled
+                            ? TextDecoration.lineThrough
+                            : TextDecoration.none,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      isCancelled
+                          ? '${appointment.treatment} · Cancelada'
+                          : appointment.treatment,
+                      style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+                    ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    appointment.patientName,
+                    '${_formatTime(appointment.dateTime)} – ${_formatTime(endTime)}',
                     style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    appointment.treatment,
-                    style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+                    _formatDuration(appointment.durationMinutes),
+                    style: TextStyle(fontSize: 11, color: Colors.grey[500]),
                   ),
                 ],
               ),
-            ),
-            // Hora y duración
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  '${_formatTime(appointment.dateTime)} – ${_formatTime(endTime)}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  _formatDuration(appointment.durationMinutes),
-                  style: TextStyle(fontSize: 11, color: Colors.grey[500]),
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

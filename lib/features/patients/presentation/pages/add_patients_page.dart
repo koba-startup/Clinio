@@ -7,6 +7,7 @@ import '../../../../core/entities/patient_entity.dart';
 import '../../../../injection_container.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../bloc/patient_bloc.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class AddPatientsPage extends StatelessWidget {
   const AddPatientsPage({super.key});
@@ -179,7 +180,7 @@ class _AddPatientsViewState extends State<_AddPatientsView> {
                 // ── Foto ──────────────────────────────────────────────────
                 Center(
                   child: GestureDetector(
-                    onTap: _isSaving ? null : _showImageSourceSheet,
+                    onTap: (_isSaving || kIsWeb) ? null : _showImageSourceSheet,
                     child: Stack(
                       alignment: Alignment.bottomRight,
                       children: [
