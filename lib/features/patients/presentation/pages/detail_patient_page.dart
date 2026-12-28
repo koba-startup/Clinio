@@ -3,7 +3,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/entities/patient_entity.dart';
 import '../bloc/patient_bloc.dart';
-import '../pages/patients_page.dart'; // PatientAvatar
+import '../pages/patients_page.dart';
+import '../widgets/patient_history_section.dart'; // PatientAvatar
 
 class DetailPatientPage extends StatelessWidget {
   final PatientEntity patient;
@@ -122,6 +123,14 @@ class DetailPatientPage extends StatelessWidget {
                           ],
                         ),
                       ],
+
+                      const Divider(height: 32),
+                      PatientHistorySection(
+                        patientId: patient.id,
+                        // usa widget.patient.id si estás dentro de un State
+                        dentistId:
+                            dentistId, // usa widget.dentistId si estás dentro de un State
+                      ),
 
                       const SizedBox(height: 32),
 
