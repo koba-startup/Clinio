@@ -265,8 +265,6 @@ class _HistoryViewState extends State<_HistoryView> {
                     const SizedBox(height: 4),
                     Text(
                       a.notes!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: Colors.grey[700]),
                     ),
                   ],

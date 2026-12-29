@@ -53,6 +53,48 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
   _AgendaView _currentView = _AgendaView.day;
   DateTime _selectedDate = _dateOnly(DateTime.now());
 
+  Future<void> _completeWithNotes(
+    BuildContext context,
+    AppointmentBloc bloc,
+    AppointmentEntity appo,
+    String dentistId,
+  ) async {
+    final notes = await showDialog<String>(
+      context: context,
+      builder: (_) => _NotesDialog(
+        appointment: appo,
+        title: 'Completar cita',
+        confirmLabel: 'Completar',
+      ),
+    );
+    if (notes == null) return; // "Volver": no cambia nada
+    _updateStatus(
+      bloc,
+      appo,
+      dentistId,
+      AppointmentStatus.completed,
+      notes: notes,
+    );
+  }
+
+  Future<void> _editNotes(
+    BuildContext context,
+    AppointmentBloc bloc,
+    AppointmentEntity appo,
+    String dentistId,
+  ) async {
+    final notes = await showDialog<String>(
+      context: context,
+      builder: (_) => _NotesDialog(
+        appointment: appo,
+        title: 'Notas de la consulta',
+        confirmLabel: 'Guardar',
+      ),
+    );
+    if (notes == null) return;
+    _updateStatus(bloc, appo, dentistId, appo.status, notes: notes);
+  }
+
   Color _loadColor(int? free) {
     if (free == null) return Colors.grey;
     if (free == 0) return Colors.red.shade700;
@@ -93,8 +135,11 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
       final free = _freeMinutes(day);
       final color = _loadColor(free);
       final count = _currentAppointments
-          .where((a) =>
-      a.status != AppointmentStatus.cancelled && _sameDay(a.dateTime, day))
+          .where(
+            (a) =>
+                a.status != AppointmentStatus.cancelled &&
+                _sameDay(a.dateTime, day),
+          )
           .length;
 
       String? label;
@@ -123,12 +168,16 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
             decoration: BoxDecoration(
               color: tinted
                   ? color.withOpacity(0.14)
-                  : (inMonth ? Colors.grey.withOpacity(0.06) : Colors.transparent),
+                  : (inMonth
+                        ? Colors.grey.withOpacity(0.06)
+                        : Colors.transparent),
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
                 color: isToday
                     ? scheme.primary
-                    : (tinted ? color.withOpacity(0.35) : Colors.grey.withOpacity(0.15)),
+                    : (tinted
+                          ? color.withOpacity(0.35)
+                          : Colors.grey.withOpacity(0.15)),
                 width: isToday ? 2 : 1,
               ),
             ),
@@ -181,18 +230,18 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
             children: dayNames
                 .map(
                   (n) => Expanded(
-                child: Center(
-                  child: Text(
-                    n,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey[600],
+                    child: Center(
+                      child: Text(
+                        n,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey[600],
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-            )
+                )
                 .toList(),
           ),
         ),
@@ -212,7 +261,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
                         child: Row(
                           children: List.generate(
                             7,
-                                (d) => cell(_addDays(gridStart, w * 7 + d)),
+                            (d) => cell(_addDays(gridStart, w * 7 + d)),
                           ),
                         ),
                       );
@@ -319,8 +368,19 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
 
   String _formatMonth(DateTime d) {
     const months = [
-      '', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-      'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+      '',
+      'Enero',
+      'Febrero',
+      'Marzo',
+      'Abril',
+      'Mayo',
+      'Junio',
+      'Julio',
+      'Agosto',
+      'Septiembre',
+      'Octubre',
+      'Noviembre',
+      'Diciembre',
     ];
     return '${months[d.month]} ${d.year}';
   }
@@ -1062,8 +1122,9 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
     AppointmentBloc bloc,
     AppointmentEntity appo,
     String dentistId,
-    AppointmentStatus newStatus,
-  ) {
+    AppointmentStatus newStatus, {
+    String? notes,
+  }) {
     final updated = AppointmentEntity(
       id: appo.id,
       patientId: appo.patientId,
@@ -1071,7 +1132,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
       dateTime: appo.dateTime,
       treatment: appo.treatment,
       durationMinutes: appo.durationMinutes,
-      notes: appo.notes,
+      notes: notes == null ? appo.notes : (notes.isEmpty ? null : notes),
       status: newStatus,
     );
     bloc.add(UpdateAppointmentRequested(updated, dentistId));
@@ -1165,276 +1226,334 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
           .where((p) => p.id == appo.patientId)
           .firstOrNull;
     }
-
+    final observations = patient?.observations?.trim();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Encabezado
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    appo.patientName,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
+      builder: (_) => SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Encabezado
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      appo.patientName,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                ),
-                _StatusChip(appo.status),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(appo.treatment, style: const TextStyle(fontSize: 15)),
-            Text(
-              '${_formatTime(appo.dateTime)} · ${appo.durationMinutes} min',
-              style: TextStyle(fontSize: 13, color: Colors.grey[600]),
-            ),
-            if (appo.notes != null && appo.notes!.isNotEmpty) ...[
-              const SizedBox(height: 6),
+                  _StatusChip(appo.status),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(appo.treatment, style: const TextStyle(fontSize: 15)),
               Text(
-                appo.notes!,
+                '${_formatTime(appo.dateTime)} · ${appo.durationMinutes} min',
                 style: TextStyle(fontSize: 13, color: Colors.grey[600]),
               ),
-            ],
-            const Divider(height: 28),
-
-            // Acciones según estado
-            if (appo.status == AppointmentStatus.pending) ...[
-              // Contacto
-              _sectionLabel('Contactar'),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  if (patient != null && patient.phone.isNotEmpty) ...[
-                    Expanded(
-                      child: _actionButton(
-                        icon: Icons.message,
-                        label: 'WhatsApp',
-                        color: const Color(0xFF25D366),
-                        filled: true,
-                        onTap: () {
-                          Navigator.pop(context);
-                          _sendWhatsAppReminder(appo, patient!);
-                        },
-                      ),
-                    ),
-                    if (!kIsWeb) ...[
+              if (observations != null && observations.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.amber.shade700.withOpacity(0.5)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.warning_amber_rounded, size: 18, color: Colors.amber.shade800),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: _actionButton(
-                          icon: Icons.phone,
-                          label: 'Llamar',
-                          color: Colors.blueAccent,
-                          filled: false,
-                          onTap: () {
-                            Navigator.pop(context);
-                            _callPatient(patient!);
-                          },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Observaciones médicas',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(observations, style: const TextStyle(fontSize: 13)),
+                          ],
                         ),
                       ),
                     ],
-                  ],
-                ],
-              ),
-              const SizedBox(height: 16),
-              _sectionLabel('Estado'),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _actionButton(
-                      icon: Icons.check_circle_outline,
-                      label: 'Confirmar',
-                      color: Colors.orange,
-                      filled: true,
-                      onTap: () {
-                        _updateStatus(
-                          appointmentBloc,
-                          appo,
-                          dentistId,
-                          AppointmentStatus.confirmed,
-                        );
-                        Navigator.pop(context);
-                      },
-                    ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _actionButton(
-                      icon: Icons.cancel_outlined,
-                      label: 'Cancelar',
-                      color: Colors.red,
-                      filled: false,
-                      onTap: () {
-                        _updateStatus(
-                          appointmentBloc,
-                          appo,
-                          dentistId,
-                          AppointmentStatus.cancelled,
-                        ); // ← updateStatus, no delete
-                        Navigator.pop(context);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ],
-
-            if (appo.status == AppointmentStatus.confirmed) ...[
-              _sectionLabel('Contactar'),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  if (patient != null && patient.phone.isNotEmpty) ...[
-                    Expanded(
-                      child: _actionButton(
-                        icon: Icons.message,
-                        label: 'WhatsApp',
-                        color: const Color(0xFF25D366),
-                        filled: true,
-                        onTap: () {
-                          Navigator.pop(context);
-                          _sendWhatsAppReminder(appo, patient!);
-                        },
-                      ),
-                    ),
-                    if (!kIsWeb) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _actionButton(
-                          icon: Icons.phone,
-                          label: 'Llamar',
-                          color: Colors.blueAccent,
-                          filled: false,
-                          onTap: () {
-                            Navigator.pop(context);
-                            _callPatient(patient!);
-                          },
-                        ),
-                      ),
-                    ],
-                  ],
-                ],
-              ),
-              const SizedBox(height: 16),
-              _sectionLabel('Estado'),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _actionButton(
-                      icon: Icons.task_alt,
-                      label: 'Completar',
-                      color: Colors.green,
-                      filled: true,
-                      onTap: () {
-                        _updateStatus(
-                          appointmentBloc,
-                          appo,
-                          dentistId,
-                          AppointmentStatus.completed,
-                        );
-                        Navigator.pop(context);
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _actionButton(
-                      icon: Icons.cancel_outlined,
-                      label: 'Cancelar',
-                      color: Colors.red,
-                      filled: false,
-                      onTap: () {
-                        _updateStatus(
-                          appointmentBloc,
-                          appo,
-                          dentistId,
-                          AppointmentStatus.cancelled,
-                        ); // ← updateStatus, no delete
-                        Navigator.pop(context);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ],
-
-            if (appo.status == AppointmentStatus.completed) ...[
-              _sectionLabel('Acciones'),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: _actionButton(
-                  icon: Icons.event_repeat,
-                  label: 'Reagendar',
-                  color: Colors.blueAccent,
-                  filled: true,
-                  onTap: () {
-                    Navigator.pop(context);
-                    _showAddAppointment(
-                      context,
-                      dentistId,
-                      preselectedPatient: patient,
-                    );
-                  },
                 ),
-              ),
-            ],
+              ],
+              if (appo.notes != null && appo.notes!.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                const Text(
+                  'Notas de la consulta',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(appo.notes!, style: const TextStyle(fontSize: 14)),
+              ],
+              const Divider(height: 28),
 
-            if (appo.status == AppointmentStatus.cancelled) ...[
-              _sectionLabel('Acciones'),
+              // Acciones según estado
+              if (appo.status == AppointmentStatus.pending) ...[
+                // Contacto
+                _sectionLabel('Contactar'),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    if (patient != null && patient.phone.isNotEmpty) ...[
+                      Expanded(
+                        child: _actionButton(
+                          icon: Icons.message,
+                          label: 'WhatsApp',
+                          color: const Color(0xFF25D366),
+                          filled: true,
+                          onTap: () {
+                            Navigator.pop(context);
+                            _sendWhatsAppReminder(appo, patient!);
+                          },
+                        ),
+                      ),
+                      if (!kIsWeb) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _actionButton(
+                            icon: Icons.phone,
+                            label: 'Llamar',
+                            color: Colors.blueAccent,
+                            filled: false,
+                            onTap: () {
+                              Navigator.pop(context);
+                              _callPatient(patient!);
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 16),
+                _sectionLabel('Estado'),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.check_circle_outline,
+                        label: 'Confirmar',
+                        color: Colors.orange,
+                        filled: true,
+                        onTap: () {
+                          _updateStatus(
+                            appointmentBloc,
+                            appo,
+                            dentistId,
+                            AppointmentStatus.confirmed,
+                          );
+                          Navigator.pop(context);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.cancel_outlined,
+                        label: 'Cancelar',
+                        color: Colors.red,
+                        filled: false,
+                        onTap: () {
+                          _updateStatus(
+                            appointmentBloc,
+                            appo,
+                            dentistId,
+                            AppointmentStatus.cancelled,
+                          ); // ← updateStatus, no delete
+                          Navigator.pop(context);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+
+              if (appo.status == AppointmentStatus.confirmed) ...[
+                _sectionLabel('Contactar'),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    if (patient != null && patient.phone.isNotEmpty) ...[
+                      Expanded(
+                        child: _actionButton(
+                          icon: Icons.message,
+                          label: 'WhatsApp',
+                          color: const Color(0xFF25D366),
+                          filled: true,
+                          onTap: () {
+                            Navigator.pop(context);
+                            _sendWhatsAppReminder(appo, patient!);
+                          },
+                        ),
+                      ),
+                      if (!kIsWeb) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _actionButton(
+                            icon: Icons.phone,
+                            label: 'Llamar',
+                            color: Colors.blueAccent,
+                            filled: false,
+                            onTap: () {
+                              Navigator.pop(context);
+                              _callPatient(patient!);
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 16),
+                _sectionLabel('Estado'),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.task_alt,
+                        label: 'Completar',
+                        color: Colors.green,
+                        filled: true,
+                        onTap: () {
+                          Navigator.pop(context);
+                          _completeWithNotes(
+                            context,
+                            appointmentBloc,
+                            appo,
+                            dentistId,
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.cancel_outlined,
+                        label: 'Cancelar',
+                        color: Colors.red,
+                        filled: false,
+                        onTap: () {
+                          _updateStatus(
+                            appointmentBloc,
+                            appo,
+                            dentistId,
+                            AppointmentStatus.cancelled,
+                          ); // ← updateStatus, no delete
+                          Navigator.pop(context);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+
+              if (appo.status == AppointmentStatus.completed) ...[
+                _sectionLabel('Acciones'),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.edit_note,
+                        label: (appo.notes == null || appo.notes!.isEmpty)
+                            ? 'Agregar notas'
+                            : 'Editar notas',
+                        color: Colors.green,
+                        filled: false,
+                        onTap: () {
+                          Navigator.pop(context);
+                          _editNotes(context, appointmentBloc, appo, dentistId);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.event_repeat,
+                        label: 'Reagendar',
+                        color: Colors.blueAccent,
+                        filled: true,
+                        onTap: () {
+                          Navigator.pop(context);
+                          _showAddAppointment(
+                            context,
+                            dentistId,
+                            preselectedPatient: patient,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+
+              if (appo.status == AppointmentStatus.cancelled) ...[
+                _sectionLabel('Acciones'),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.event_repeat,
+                        label: 'Reagendar',
+                        color: Colors.blueAccent,
+                        filled: true,
+                        onTap: () {
+                          Navigator.pop(context);
+                          _showAddAppointment(
+                            context,
+                            dentistId,
+                            preselectedPatient: patient,
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _actionButton(
+                        icon: Icons.delete_outline,
+                        label: 'Eliminar',
+                        color: Colors.red,
+                        filled: false,
+                        onTap: () {
+                          Navigator.pop(context);
+                          _confirmDelete(
+                            context,
+                            appointmentBloc,
+                            appo,
+                            dentistId,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _actionButton(
-                      icon: Icons.event_repeat,
-                      label: 'Reagendar',
-                      color: Colors.blueAccent,
-                      filled: true,
-                      onTap: () {
-                        Navigator.pop(context);
-                        _showAddAppointment(
-                          context,
-                          dentistId,
-                          preselectedPatient: patient,
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _actionButton(
-                      icon: Icons.delete_outline,
-                      label: 'Eliminar',
-                      color: Colors.red,
-                      filled: false,
-                      onTap: () {
-                        Navigator.pop(context);
-                        _confirmDelete(
-                          context,
-                          appointmentBloc,
-                          appo,
-                          dentistId,
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
             ],
-
-            const SizedBox(height: 8),
-          ],
+          ),
         ),
       ),
     );
@@ -1953,6 +2072,79 @@ class _FreeSlotLayerState extends State<_FreeSlotLayer> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _NotesDialog extends StatefulWidget {
+  final AppointmentEntity appointment;
+  final String title;
+  final String confirmLabel;
+
+  const _NotesDialog({
+    required this.appointment,
+    required this.title,
+    required this.confirmLabel,
+  });
+
+  @override
+  State<_NotesDialog> createState() => _NotesDialogState();
+}
+
+class _NotesDialogState extends State<_NotesDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.appointment.notes ?? '',
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = widget.appointment;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${a.patientName} · ${a.treatment}',
+              style: TextStyle(fontSize: 13, color: Colors.grey[600]),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              minLines: 3,
+              maxLines: 6,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Notas de la consulta (opcional)',
+                hintText:
+                    'Qué se hizo, observaciones, indicaciones, pendientes…',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Volver'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: Text(widget.confirmLabel),
+        ),
+      ],
     );
   }
 }
