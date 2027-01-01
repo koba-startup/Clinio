@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/entities/appointment_entity.dart';
 import '../../../../core/entities/patient_entity.dart';
+import '../../../../core/utils/money.dart';
 import '../../../patients/presentation/bloc/patient_bloc.dart';
 
 class AddAppointmentModal extends StatefulWidget {
@@ -26,6 +28,7 @@ class AddAppointmentModal extends StatefulWidget {
 }
 
 class _AddAppointmentModalState extends State<AddAppointmentModal> {
+  final _amount = TextEditingController();
   PatientEntity? _selectedPatient;
   late DateTime _selectedDate;
   late TimeOfDay _selectedTime;
@@ -44,6 +47,12 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
     'Radiografía',
     'Otro',
   ];
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -88,7 +97,9 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
     final end = _start.add(Duration(minutes: _durationMinutes));
     final collision = _collision;
     final canSave =
-        _selectedPatient != null && _selectedTreatment != null && collision == null;
+        _selectedPatient != null &&
+        _selectedTreatment != null &&
+        collision == null;
 
     return SingleChildScrollView(
       padding: EdgeInsets.only(
@@ -122,7 +133,7 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
                   items: state.patients
                       .map(
                         (p) => DropdownMenuItem(value: p, child: Text(p.name)),
-                  )
+                      )
                       .toList(),
                   onChanged: (val) => setState(() => _selectedPatient = val),
                 );
@@ -181,11 +192,11 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
             children: _durations
                 .map(
                   (m) => ChoiceChip(
-                label: Text(_durationLabel(m)),
-                selected: _durationMinutes == m,
-                onSelected: (_) => setState(() => _durationMinutes = m),
-              ),
-            )
+                    label: Text(_durationLabel(m)),
+                    selected: _durationMinutes == m,
+                    onSelected: (_) => setState(() => _durationMinutes = m),
+                  ),
+                )
                 .toList(),
           ),
           const SizedBox(height: 6),
@@ -197,7 +208,7 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
             const SizedBox(height: 6),
             Text(
               'Choca con ${collision.patientName} '
-                  '(${_two(collision.dateTime.hour)}:${_two(collision.dateTime.minute)})',
+              '(${_two(collision.dateTime.hour)}:${_two(collision.dateTime.minute)})',
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -215,6 +226,19 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
                 .toList(),
             onChanged: (val) => setState(() => _selectedTreatment = val),
           ),
+
+          const SizedBox(height: 14),
+          TextField(
+            controller: _amount,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.,]'))],
+            decoration: const InputDecoration(
+              labelText: 'Monto a cobrar (opcional)',
+              prefixText: '\$ ',
+              helperText: 'Solo de recordatorio. El pago se registra al completar la cita.',
+            ),
+          ),
+
           const SizedBox(height: 25),
 
           ElevatedButton(
@@ -222,18 +246,19 @@ class _AddAppointmentModalState extends State<AddAppointmentModal> {
             onPressed: !canSave
                 ? null
                 : () {
-              widget.onSave(
-                AppointmentEntity(
-                  id: '',
-                  patientId: _selectedPatient!.id,
-                  patientName: _selectedPatient!.name,
-                  dateTime: _start,
-                  durationMinutes: _durationMinutes,
-                  treatment: _selectedTreatment!,
-                ),
-              );
-              Navigator.pop(context);
-            },
+                    widget.onSave(
+                      AppointmentEntity(
+                        id: '',
+                        patientId: _selectedPatient!.id,
+                        patientName: _selectedPatient!.name,
+                        dateTime: _start,
+                        durationMinutes: _durationMinutes,
+                        treatment: _selectedTreatment!,
+                        expectedAmountCents: parseMoneyToCents(_amount.text),
+                      ),
+                    );
+                    Navigator.pop(context);
+                  },
             child: const Text('Confirmar Cita'),
           ),
           const SizedBox(height: 20),

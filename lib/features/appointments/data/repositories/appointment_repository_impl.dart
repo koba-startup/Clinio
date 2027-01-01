@@ -35,6 +35,7 @@ class AppointmentRepositoryImpl implements AppointmentRepository {
           treatment: appointment.treatment,
           durationMinutes: appointment.durationMinutes,
           notes: appointment.notes,
+          expectedAmountCents: appointment.expectedAmountCents, // ← nuevo
           status: appointment.status,
         );
         await remoteDataSource.addAppointment(model, dentistId);
@@ -62,6 +63,7 @@ class AppointmentRepositoryImpl implements AppointmentRepository {
           treatment: appointment.treatment,
           durationMinutes: appointment.durationMinutes,
           notes: appointment.notes,
+          expectedAmountCents: appointment.expectedAmountCents, // ← nuevo
           status: appointment.status,
         );
         await remoteDataSource.updateAppointment(model, dentistId);

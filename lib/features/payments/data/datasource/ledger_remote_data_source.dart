@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../../../core/entities/ledger_entry_entity.dart';
 import '../models/ledger_entry_model.dart';
 
 abstract class LedgerRemoteDataSource {
@@ -11,6 +12,8 @@ abstract class LedgerRemoteDataSource {
   );
 
   Future<void> deleteEntry(String entryId, String dentistId, String patientId);
+
+  Future<int> getBalanceCents(String dentistId, String patientId);
 }
 
 class LedgerRemoteDataSourceImpl implements LedgerRemoteDataSource {
@@ -62,5 +65,13 @@ class LedgerRemoteDataSourceImpl implements LedgerRemoteDataSource {
     String patientId,
   ) async {
     await _col(dentistId, patientId).doc(entryId).delete();
+  }
+
+  @override
+  Future<int> getBalanceCents(String dentistId, String patientId) async {
+    final snap = await _col(dentistId, patientId).get();
+    return ledgerBalance(
+      snap.docs.map((d) => LedgerEntryModel.fromFirestore(d)).toList(),
+    );
   }
 }

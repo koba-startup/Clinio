@@ -104,6 +104,7 @@ Future<void> init() async {
       addAppointmentUseCase: sl(),
       updateAppointmentUseCase: sl(),
       deleteAppointmentUseCase: sl(),
+      addLedgerEntriesUseCase: sl(),
     ),
   );
   // Repository
@@ -120,6 +121,7 @@ Future<void> init() async {
   sl.registerLazySingleton(() => AddAppointmentUseCase(sl()));
   sl.registerLazySingleton(() => UpdateAppointmentUseCase(sl()));
   sl.registerLazySingleton(() => DeleteAppointmentUseCase(sl()));
+  sl.registerLazySingleton(() => GetLedgerBalanceUseCase(sl()));
 
   ///! Features ---------- Payments (cuenta del paciente) -----------------
   sl.registerFactory(

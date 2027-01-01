@@ -57,4 +57,21 @@ class LedgerRepositoryImpl implements LedgerRepository {
       return Left(ServerFailure(e.toString()));
     }
   }
+
+  @override
+  Future<Either<Failure, int>> getBalance(
+    String dentistId,
+    String patientId,
+  ) async {
+    if (!await networkInfo.isConnected) {
+      return const Left(ServerFailure('Sin conexión a internet'));
+    }
+    try {
+      return Right(
+        await remoteDataSource.getBalanceCents(dentistId, patientId),
+      );
+    } catch (e) {
+      return Left(ServerFailure(e.toString()));
+    }
+  }
 }

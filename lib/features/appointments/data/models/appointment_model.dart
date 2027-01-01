@@ -10,6 +10,7 @@ class AppointmentModel extends AppointmentEntity {
     required super.dateTime,
     super.durationMinutes = 60,
     super.notes,
+    super.expectedAmountCents,
     super.status,
     required super.treatment,
   });
@@ -24,6 +25,7 @@ class AppointmentModel extends AppointmentEntity {
       treatment: data['treatment'] ?? '',
       durationMinutes: data['durationMinutes'] ?? 60,
       notes: data['notes'],
+      expectedAmountCents: (data['expectedAmountCents'] as num?)?.toInt(),
       status: AppointmentStatus.values.firstWhere(
         (e) => e.toString() == data['status'],
         orElse: () => AppointmentStatus.pending,
@@ -39,6 +41,7 @@ class AppointmentModel extends AppointmentEntity {
       'treatment': treatment,
       'durationMinutes': durationMinutes,
       'notes': notes,
+      'expectedAmountCents': expectedAmountCents,
       'status': status.toString(),
     };
   }

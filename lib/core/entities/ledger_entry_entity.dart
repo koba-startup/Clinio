@@ -39,3 +39,35 @@ int ledgerBalance(List<LedgerEntryEntity> entries) => entries.fold<int>(
       ? sum + e.amountCents
       : sum - e.amountCents,
 );
+
+/// Arma las entradas de un pago. Con [alsoCharge] crea también el cargo
+/// (cobro nuevo) y el saldo anterior del pago ya lo incluye.
+List<LedgerEntryEntity> buildPaymentEntries({
+  required int currentBalanceCents,
+  required int amountCents,
+  required String concept,
+  required bool alsoCharge,
+}) {
+  final now = DateTime.now();
+  return [
+    if (alsoCharge)
+      LedgerEntryEntity(
+        id: '',
+        type: LedgerEntryType.charge,
+        amountCents: amountCents,
+        concept: concept,
+        // 1 ms antes, para que en la lista el pago quede arriba del cargo
+        date: now.subtract(const Duration(milliseconds: 1)),
+      ),
+    LedgerEntryEntity(
+      id: '',
+      type: LedgerEntryType.payment,
+      amountCents: amountCents,
+      concept: concept,
+      date: now,
+      balanceBeforeCents: alsoCharge
+          ? currentBalanceCents + amountCents
+          : currentBalanceCents,
+    ),
+  ];
+}

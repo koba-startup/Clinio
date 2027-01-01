@@ -40,8 +40,35 @@ class DeleteAppointmentRequested extends AppointmentEvent {
 
 class AppointmentsStreamError extends AppointmentEvent {
   final String message;
+
   AppointmentsStreamError(this.message);
 
   @override
   List<Object?> get props => [message];
+}
+
+class PaymentDraft {
+  final int amountCents;
+  final bool alsoCharge;
+  final int currentBalanceCents;
+  final String concept;
+
+  const PaymentDraft({
+    required this.amountCents,
+    required this.alsoCharge,
+    required this.currentBalanceCents,
+    required this.concept,
+  });
+}
+
+class CompleteAppointmentRequested extends AppointmentEvent {
+  final AppointmentEntity appointment; // ya con estado "completada" y notas
+  final String dentistId;
+  final PaymentDraft? payment;
+
+  CompleteAppointmentRequested(
+    this.appointment,
+    this.dentistId, {
+    this.payment,
+  });
 }

@@ -60,3 +60,12 @@ class DeleteLedgerEntryUseCase {
   Future<Either<Failure, void>> call(DeleteLedgerEntryParams p) =>
       repository.deleteEntry(p.entryId, p.dentistId, p.patientId);
 }
+
+class GetLedgerBalanceUseCase {
+  final LedgerRepository repository;
+
+  GetLedgerBalanceUseCase(this.repository);
+
+  Future<Either<Failure, int>> call(LedgerParams p) =>
+      repository.getBalance(p.dentistId, p.patientId);
+}

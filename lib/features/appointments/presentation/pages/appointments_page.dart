@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/entities/appointment_entity.dart';
 import '../../../../core/entities/patient_entity.dart';
 import '../../../../core/services/clinic_profile.dart';
+import '../../../../core/utils/money.dart';
 import '../../../../core/widgets/clinic_profile_dialog.dart';
 import '../../../../injection_container.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../patients/presentation/bloc/patient_bloc.dart';
+import '../../../payments/domain/use_cases/ledger_use_cases.dart';
 import '../bloc/appointment_bloc.dart';
 import '../widgets/add_appointment_modal.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -56,36 +59,75 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
   DateTime _selectedDate = _dateOnly(DateTime.now());
 
   Future<void> _completeWithNotes(
-    BuildContext context,
+    BuildContext _,
     AppointmentBloc bloc,
     AppointmentEntity appo,
     String dentistId,
   ) async {
-    final notes = await showDialog<String>(
+    // Una lectura puntual de la cuenta: define si el cobro es abono o cobro nuevo
+    final balanceResult = await sl<GetLedgerBalanceUseCase>()(
+      LedgerParams(dentistId: dentistId, patientId: appo.patientId),
+    );
+    if (!mounted) return;
+
+    final saldo = balanceResult.fold<int?>((_) => null, (s) => s);
+    if (saldo == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'No se pudo consultar la cuenta del paciente. Revisa tu conexión.',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    final result = await showDialog<_NotesResult>(
       context: context,
       builder: (_) => _NotesDialog(
         appointment: appo,
         title: 'Completar cita',
         confirmLabel: 'Completar',
+        saldoCents: saldo,
       ),
     );
-    if (notes == null) return; // "Volver": no cambia nada
-    _updateStatus(
-      bloc,
-      appo,
-      dentistId,
-      AppointmentStatus.completed,
-      notes: notes,
+    if (result == null) return; // "Volver": no cambia nada
+
+    final updated = AppointmentEntity(
+      id: appo.id,
+      patientId: appo.patientId,
+      patientName: appo.patientName,
+      dateTime: appo.dateTime,
+      treatment: appo.treatment,
+      durationMinutes: appo.durationMinutes,
+      notes: result.notes.isEmpty ? null : result.notes,
+      expectedAmountCents: appo.expectedAmountCents,
+      status: AppointmentStatus.completed,
     );
+
+    PaymentDraft? draft;
+    if (result.paidCents != null) {
+      final date = '${appo.dateTime.day}/${appo.dateTime.month}';
+      final base = appo.treatment.isEmpty ? 'Consulta' : appo.treatment;
+      draft = PaymentDraft(
+        amountCents: result.paidCents!,
+        alsoCharge: result.alsoCharge,
+        currentBalanceCents: saldo,
+        concept: result.alsoCharge ? '$base ($date)' : 'Abono - $base ($date)',
+      );
+    }
+
+    bloc.add(CompleteAppointmentRequested(updated, dentistId, payment: draft));
   }
 
   Future<void> _editNotes(
-    BuildContext context,
+    BuildContext _,
     AppointmentBloc bloc,
     AppointmentEntity appo,
     String dentistId,
   ) async {
-    final notes = await showDialog<String>(
+    final result = await showDialog<_NotesResult>(
       context: context,
       builder: (_) => _NotesDialog(
         appointment: appo,
@@ -93,8 +135,8 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
         confirmLabel: 'Guardar',
       ),
     );
-    if (notes == null) return;
-    _updateStatus(bloc, appo, dentistId, appo.status, notes: notes);
+    if (result == null) return;
+    _updateStatus(bloc, appo, dentistId, appo.status, notes: result.notes);
   }
 
   Color _loadColor(int? free) {
@@ -1054,6 +1096,14 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
         .where((a) => a.status != AppointmentStatus.cancelled)
         .length;
     final free = _freeMinutes(day);
+    final expectedTotal = dayAppts
+        .where(
+          (a) =>
+              (a.status == AppointmentStatus.pending ||
+                  a.status == AppointmentStatus.confirmed) &&
+              a.expectedAmountCents != null,
+        )
+        .fold<int>(0, (s, a) => s + a.expectedAmountCents!);
     final summary = [
       activeCount == 0
           ? 'Sin citas'
@@ -1062,6 +1112,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
         'Sin atención'
       else if (free != null)
         '${_formatMinutes(free)} libres',
+      if (expectedTotal > 0) 'Por cobrar ${formatMoney(expectedTotal)}',
     ].join(' · ');
 
     return Column(
@@ -1135,6 +1186,8 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
       treatment: appo.treatment,
       durationMinutes: appo.durationMinutes,
       notes: notes == null ? appo.notes : (notes.isEmpty ? null : notes),
+      expectedAmountCents: appo.expectedAmountCents,
+      // ← nuevo
       status: newStatus,
     );
     bloc.add(UpdateAppointmentRequested(updated, dentistId));
@@ -1267,6 +1320,29 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
               ),
               const SizedBox(height: 8),
               Text(appo.treatment, style: const TextStyle(fontSize: 15)),
+              if (appo.expectedAmountCents != null &&
+                  (appo.status == AppointmentStatus.pending ||
+                      appo.status == AppointmentStatus.confirmed)) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.payments_outlined,
+                      size: 16,
+                      color: Colors.green.shade700,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'A cobrar: ${formatMoney(appo.expectedAmountCents!)}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.green.shade800,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               Text(
                 '${_formatTime(appo.dateTime)} · ${appo.durationMinutes} min',
                 style: TextStyle(fontSize: 13, color: Colors.grey[600]),
@@ -1920,6 +1996,17 @@ class _AppointmentBlock extends StatelessWidget {
                     _formatDuration(appointment.durationMinutes),
                     style: TextStyle(fontSize: 11, color: Colors.grey[500]),
                   ),
+                  if (appointment.expectedAmountCents != null &&
+                      (appointment.status == AppointmentStatus.pending ||
+                          appointment.status == AppointmentStatus.confirmed))
+                    Text(
+                      formatMoney(appointment.expectedAmountCents!),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.green[700],
+                      ),
+                    ),
                 ],
               ),
             ],
@@ -2100,15 +2187,31 @@ class _FreeSlotLayerState extends State<_FreeSlotLayer> {
   }
 }
 
+class _NotesResult {
+  final String notes;
+  final int? paidCents; // null = no se cobró nada
+  final bool alsoCharge; // true = cobro nuevo, false = abono al saldo
+
+  const _NotesResult({
+    required this.notes,
+    this.paidCents,
+    this.alsoCharge = true,
+  });
+}
+
 class _NotesDialog extends StatefulWidget {
   final AppointmentEntity appointment;
   final String title;
   final String confirmLabel;
 
+  /// Si no es null, se muestra la sección de cobro (solo al completar).
+  final int? saldoCents;
+
   const _NotesDialog({
     required this.appointment,
     required this.title,
     required this.confirmLabel,
+    this.saldoCents,
   });
 
   @override
@@ -2116,21 +2219,61 @@ class _NotesDialog extends StatefulWidget {
 }
 
 class _NotesDialogState extends State<_NotesDialog> {
-  late final TextEditingController _controller = TextEditingController(
+  late final TextEditingController _notes = TextEditingController(
     text: widget.appointment.notes ?? '',
   );
+  late final TextEditingController _paid = TextEditingController(
+    text: widget.appointment.expectedAmountCents == null
+        ? ''
+        : moneyToInput(widget.appointment.expectedAmountCents!),
+  );
+  late bool _applyToBalance = (widget.saldoCents ?? 0) > 0;
+  String? _error;
+
+  int get _saldo => widget.saldoCents ?? 0;
+
+  int get _typed => parseMoneyToCents(_paid.text) ?? 0;
+
+  bool get _alsoCharge => !(_applyToBalance && _saldo > 0);
+
+  int get _remaining => (_alsoCharge ? _saldo + _typed : _saldo) - _typed;
 
   @override
   void dispose() {
-    _controller.dispose();
+    _notes.dispose();
+    _paid.dispose();
     super.dispose();
+  }
+
+  void _submit() {
+    int? paid;
+    if (widget.saldoCents != null && _paid.text.trim().isNotEmpty) {
+      paid = parseMoneyToCents(_paid.text);
+      if (paid == null) {
+        setState(
+          () => _error = 'Cantidad inválida. Déjala vacía si no se cobró nada.',
+        );
+        return;
+      }
+    }
+    Navigator.pop(
+      context,
+      _NotesResult(
+        notes: _notes.text.trim(),
+        paidCents: paid,
+        alsoCharge: _alsoCharge,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final a = widget.appointment;
+    final expected = a.expectedAmountCents;
+
     return AlertDialog(
       title: Text(widget.title),
+      scrollable: true,
       content: SizedBox(
         width: 420,
         child: Column(
@@ -2143,8 +2286,7 @@ class _NotesDialogState extends State<_NotesDialog> {
             ),
             const SizedBox(height: 12),
             TextField(
-              controller: _controller,
-              autofocus: true,
+              controller: _notes,
               minLines: 3,
               maxLines: 6,
               textCapitalization: TextCapitalization.sentences,
@@ -2156,6 +2298,66 @@ class _NotesDialogState extends State<_NotesDialog> {
                 border: OutlineInputBorder(),
               ),
             ),
+            if (widget.saldoCents != null) ...[
+              const SizedBox(height: 18),
+              const Text(
+                'Cobro de la cita',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _paid,
+                onChanged: (_) => setState(() {}),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                ],
+                decoration: InputDecoration(
+                  labelText: 'Cantidad cobrada (efectivo)',
+                  prefixText: '\$ ',
+                  helperText: expected != null
+                      ? 'Monto a cobrar: ${formatMoney(expected)}. Déjalo vacío si no se cobró.'
+                      : 'Déjalo vacío si no se cobró nada.',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              if (_saldo > 0)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Abonar al saldo pendiente'),
+                  subtitle: Text(
+                    'Saldo actual: ${formatMoney(_saldo)}. Apágalo si es un cobro nuevo.',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  value: _applyToBalance,
+                  onChanged: (v) => setState(() => _applyToBalance = v),
+                ),
+              if (_typed > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    _remaining < 0
+                        ? 'Quedará saldo a favor: ${formatMoney(-_remaining)}'
+                        : 'Saldo restante del paciente: ${formatMoney(_remaining)}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: _remaining < 0
+                          ? Colors.blue.shade700
+                          : Colors.grey[800],
+                    ),
+                  ),
+                ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: const TextStyle(color: Colors.red, fontSize: 12),
+              ),
+            ],
           ],
         ),
       ),
@@ -2164,10 +2366,7 @@ class _NotesDialogState extends State<_NotesDialog> {
           onPressed: () => Navigator.pop(context),
           child: const Text('Volver'),
         ),
-        ElevatedButton(
-          onPressed: () => Navigator.pop(context, _controller.text.trim()),
-          child: Text(widget.confirmLabel),
-        ),
+        ElevatedButton(onPressed: _submit, child: Text(widget.confirmLabel)),
       ],
     );
   }

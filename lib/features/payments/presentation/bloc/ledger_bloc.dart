@@ -154,34 +154,11 @@ class LedgerBloc extends Bloc<LedgerEvent, LedgerState> {
     });
 
     on<AddPaymentRequested>((event, emit) async {
-      final now = DateTime.now();
-      final saldo = ledgerBalance(_lastEntries);
-      final entries = <LedgerEntryEntity>[];
-      var before = saldo;
-
-      if (event.alsoCharge) {
-        entries.add(
-          LedgerEntryEntity(
-            id: '',
-            type: LedgerEntryType.charge,
-            amountCents: event.amountCents,
-            concept: event.concept,
-            // 1 ms antes, para que en la lista el pago quede arriba del cargo
-            date: now.subtract(const Duration(milliseconds: 1)),
-          ),
-        );
-        before = saldo + event.amountCents;
-      }
-
-      entries.add(
-        LedgerEntryEntity(
-          id: '',
-          type: LedgerEntryType.payment,
-          amountCents: event.amountCents,
-          concept: event.concept,
-          date: now,
-          balanceBeforeCents: before,
-        ),
+      final entries = buildPaymentEntries(
+        currentBalanceCents: ledgerBalance(_lastEntries),
+        amountCents: event.amountCents,
+        concept: event.concept,
+        alsoCharge: event.alsoCharge,
       );
 
       final result = await addLedgerEntriesUseCase(
@@ -192,8 +169,8 @@ class LedgerBloc extends Bloc<LedgerEvent, LedgerState> {
         ),
       );
       result.fold(
-        (f) => emit(LedgerError(f.message)),
-        (_) => emit(
+            (f) => emit(LedgerError(f.message)),
+            (_) => emit(
           LedgerOperationSuccess(
             event.alsoCharge ? 'Cobro registrado' : 'Pago registrado',
             isPayment: true,

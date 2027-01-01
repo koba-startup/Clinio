@@ -21,3 +21,10 @@ int? parseMoneyToCents(String input) {
   if (value == null || value <= 0) return null;
   return (value * 100).round();
 }
+
+/// 80000 -> "800", 80050 -> "800.50"
+String moneyToInput(int cents) {
+  final pesos = cents ~/ 100;
+  final rest = cents % 100;
+  return rest == 0 ? '$pesos' : '$pesos.${rest.toString().padLeft(2, '0')}';
+}

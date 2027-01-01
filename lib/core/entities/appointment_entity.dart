@@ -7,9 +7,10 @@ class AppointmentEntity extends Equatable {
   final String patientId;
   final String patientName;
   final DateTime dateTime;
-  final int durationMinutes; // ← nuevo: para calcular espacios libres
-  final String treatment;    // ← nuevo: "Limpieza", "Extracción", etc.
-  final String? notes;       // ← description renombrado, ahora opcional
+  final int durationMinutes;
+  final String treatment;
+  final String? notes;
+  final int? expectedAmountCents; // monto a cobrar (solo recordatorio)
   final AppointmentStatus status;
 
   const AppointmentEntity({
@@ -18,14 +19,15 @@ class AppointmentEntity extends Equatable {
     required this.patientName,
     required this.dateTime,
     required this.treatment,
-    this.durationMinutes = 60, // 1 hora por default
+    this.durationMinutes = 60,
     this.notes,
+    this.expectedAmountCents,
     this.status = AppointmentStatus.pending,
   });
 
   @override
   List<Object?> get props => [
     id, patientId, patientName, dateTime,
-    durationMinutes, treatment, notes, status,
+    durationMinutes, treatment, notes, expectedAmountCents, status,
   ];
 }

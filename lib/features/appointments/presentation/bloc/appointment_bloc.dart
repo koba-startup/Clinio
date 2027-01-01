@@ -8,6 +8,8 @@ import '../../domain/use_cases/add_appointment_usecase.dart';
 import '../../domain/use_cases/delete_appointments_usecase.dart';
 import '../../domain/use_cases/get_appointments_usecase.dart';
 import '../../domain/use_cases/update_appointments_usecase.dart';
+import '../../../../core/entities/ledger_entry_entity.dart';
+import '../../../payments/domain/use_cases/ledger_use_cases.dart';
 
 part 'appointment_event.dart';
 
@@ -18,6 +20,7 @@ class AppointmentBloc extends Bloc<AppointmentEvent, AppointmentState> {
   final AddAppointmentUseCase addAppointmentUseCase;
   final UpdateAppointmentUseCase updateAppointmentUseCase;
   final DeleteAppointmentUseCase deleteAppointmentUseCase;
+  final AddLedgerEntriesUseCase addLedgerEntriesUseCase;
   List<AppointmentEntity> _lastAppointments = const [];
 
   StreamSubscription? _appointmentsSubscription;
@@ -27,6 +30,7 @@ class AppointmentBloc extends Bloc<AppointmentEvent, AppointmentState> {
     required this.addAppointmentUseCase,
     required this.updateAppointmentUseCase,
     required this.deleteAppointmentUseCase,
+    required this.addLedgerEntriesUseCase,
   }) : super(AppointmentInitial()) {
     // 1. Escuchar citas en tiempo real
     on<GetAppointmentsStarted>((event, emit) {
@@ -128,6 +132,51 @@ class AppointmentBloc extends Bloc<AppointmentEvent, AppointmentState> {
       );
       result.fold(
         (failure) => emit(AppointmentError(failure.message)),
+        (_) => emit(AppointmentOperationSuccess()),
+      );
+    });
+
+    on<CompleteAppointmentRequested>((event, emit) async {
+      // 1. Completar la cita (sin revisar colisiones: ocupa el mismo horario)
+      final update = await updateAppointmentUseCase(
+        UpdateAppointmentParams(
+          appointment: event.appointment,
+          dentistId: event.dentistId,
+        ),
+      );
+      if (update.isLeft()) {
+        emit(AppointmentError(update.fold((f) => f.message, (_) => '')));
+        return;
+      }
+
+      // 2. Sin cobro: listo
+      final payment = event.payment;
+      if (payment == null) {
+        emit(AppointmentOperationSuccess());
+        return;
+      }
+
+      // 3. Registrar el pago en la cuenta del paciente
+      final entries = buildPaymentEntries(
+        currentBalanceCents: payment.currentBalanceCents,
+        amountCents: payment.amountCents,
+        concept: payment.concept,
+        alsoCharge: payment.alsoCharge,
+      );
+      final result = await addLedgerEntriesUseCase(
+        AddLedgerEntriesParams(
+          entries: entries,
+          dentistId: event.dentistId,
+          patientId: event.appointment.patientId,
+        ),
+      );
+      result.fold(
+        (_) => emit(
+          AppointmentError(
+            'La cita se completó, pero no se pudo registrar el pago. '
+            'Regístralo desde la cuenta del paciente.',
+          ),
+        ),
         (_) => emit(AppointmentOperationSuccess()),
       );
     });

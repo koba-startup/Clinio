@@ -19,4 +19,6 @@ abstract class LedgerRepository {
     String dentistId,
     String patientId,
   );
+
+  Future<Either<Failure, int>> getBalance(String dentistId, String patientId);
 }
