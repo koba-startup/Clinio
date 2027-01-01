@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/entities/appointment_entity.dart';
 import '../../../../core/entities/patient_entity.dart';
+import '../../../../core/services/clinic_profile.dart';
+import '../../../../core/widgets/clinic_profile_dialog.dart';
 import '../../../../injection_container.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../patients/presentation/bloc/patient_bloc.dart';
@@ -537,7 +539,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
             ),
           ],
         ),
-        drawer: _buildDrawer(context),
+        drawer: _buildDrawer(context, dentistId),
         body: BlocConsumer<AppointmentBloc, AppointmentState>(
           listener: (context, state) {
             if (state is AppointmentOperationSuccess) {
@@ -1187,7 +1189,7 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
     );
   }
 
-  Widget _buildDrawer(BuildContext context) {
+  Widget _buildDrawer(BuildContext context, String dentistId) {
     return Drawer(
       child: ListView(
         children: [
@@ -1204,6 +1206,16 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
             onTap: () {
               Navigator.pop(context);
               context.push('/patients');
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.storefront_outlined),
+            title: const Text('Datos del consultorio'),
+            onTap: () async {
+              Navigator.pop(context);
+              final current = await ClinicProfile.load(dentistId);
+              if (!mounted) return;
+              showClinicProfileDialog(this.context, dentistId, current);
             },
           ),
         ],
@@ -1267,12 +1279,18 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
                   decoration: BoxDecoration(
                     color: Colors.amber.withOpacity(0.15),
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.amber.shade700.withOpacity(0.5)),
+                    border: Border.all(
+                      color: Colors.amber.shade700.withOpacity(0.5),
+                    ),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.warning_amber_rounded, size: 18, color: Colors.amber.shade800),
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: 18,
+                        color: Colors.amber.shade800,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Column(
@@ -1280,10 +1298,16 @@ class _AppointmentsPageState extends State<AppointmentsPage> {
                           children: [
                             const Text(
                               'Observaciones médicas',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                             const SizedBox(height: 2),
-                            Text(observations, style: const TextStyle(fontSize: 13)),
+                            Text(
+                              observations,
+                              style: const TextStyle(fontSize: 13),
+                            ),
                           ],
                         ),
                       ),

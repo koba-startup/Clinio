@@ -5,6 +5,7 @@ import '../../../../core/entities/patient_entity.dart';
 import '../bloc/patient_bloc.dart';
 import '../pages/patients_page.dart';
 import '../widgets/patient_history_section.dart'; // PatientAvatar
+import '../../../payments/presentation/widgets/patient_account_section.dart';
 
 class DetailPatientPage extends StatelessWidget {
   final PatientEntity patient;
@@ -123,7 +124,17 @@ class DetailPatientPage extends StatelessWidget {
                           ],
                         ),
                       ],
-
+                      const Divider(height: 32),
+                      PatientAccountSection(
+                        patientId: patient.id,
+                        patientName: patient.name,
+                        dentistId: dentistId,
+                      ),
+                      const Divider(height: 32),
+                      PatientHistorySection(
+                        patientId: patient.id,
+                        dentistId: dentistId,
+                      ),
                       const Divider(height: 32),
                       PatientHistorySection(
                         patientId: patient.id,

@@ -70,7 +70,16 @@ class PatientRemoteDataSourceImpl implements PatientRemoteDataSource {
   @override
   Future<void> deletePatient(String patientId, String dentistId) async {
     await deletePatientPhoto(dentistId, patientId);
-    await _patientCol(dentistId).doc(patientId).delete();
+    final patientRef = _patientCol(dentistId).doc(patientId);
+    final ledger = await patientRef.collection('ledger').get();
+    if (ledger.docs.isNotEmpty) {
+      final batch = firestore.batch();
+      for (final d in ledger.docs) {
+        batch.delete(d.reference);
+      }
+      await batch.commit();
+    }
+    await patientRef.delete();
   }
 
   @override

@@ -28,6 +28,11 @@ import 'features/patients/domain/use_cases/delete_patient_usecase.dart';
 import 'features/patients/domain/use_cases/get_patients_usecase.dart';
 import 'features/patients/domain/use_cases/update_patient_usecase.dart';
 import 'features/patients/presentation/bloc/patient_bloc.dart';
+import 'features/payments/data/datasource/ledger_remote_data_source.dart';
+import 'features/payments/data/repositories/ledger_repository_impl.dart';
+import 'features/payments/domain/repositories/ledger_repository.dart';
+import 'features/payments/domain/use_cases/ledger_use_cases.dart';
+import 'features/payments/presentation/bloc/ledger_bloc.dart';
 
 final sl = GetIt.instance;
 
@@ -115,4 +120,28 @@ Future<void> init() async {
   sl.registerLazySingleton(() => AddAppointmentUseCase(sl()));
   sl.registerLazySingleton(() => UpdateAppointmentUseCase(sl()));
   sl.registerLazySingleton(() => DeleteAppointmentUseCase(sl()));
+
+  ///! Features ---------- Payments (cuenta del paciente) -----------------
+  sl.registerFactory(
+    () => LedgerBloc(
+      getLedgerUseCase: sl(),
+      addLedgerEntriesUseCase: sl(),
+      deleteLedgerEntryUseCase: sl(),
+    ),
+  );
+
+  // Repository
+  sl.registerLazySingleton<LedgerRepository>(
+    () => LedgerRepositoryImpl(remoteDataSource: sl(), networkInfo: sl()),
+  );
+
+  // Data sources
+  sl.registerLazySingleton<LedgerRemoteDataSource>(
+    () => LedgerRemoteDataSourceImpl(sl()),
+  );
+
+  // Use cases
+  sl.registerLazySingleton(() => GetLedgerUseCase(sl()));
+  sl.registerLazySingleton(() => AddLedgerEntriesUseCase(sl()));
+  sl.registerLazySingleton(() => DeleteLedgerEntryUseCase(sl()));
 }
